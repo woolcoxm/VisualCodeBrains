@@ -1,0 +1,367 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import * as path from 'node:path';
+import * as vscode from 'vscode';
+import type { ChatItem } from '../src/contract/chat';
+import type { Instructor } from '../src/extension';
+import { SAMPLE_FILE, sampleLesson } from '../src/instructor/sampleLesson';
+import {
+  MOCK_FIRST_PINNED, MOCK_FIRST_TEXT, MOCK_GOAL, MOCK_LATER_PINNED, MOCK_WAITING_TITLE,
+} from '../support/mockLesson';
+
+/**
+ * A short end-to-end check inside a real VS Code with the extension loaded. It pins the
+ * sample lesson, opens the focus window, edits the file, and then runs a whole lesson.
+ * `npm run smoke` starts it with a stand-in model; with BRAIN_LIVE=1 in the environment
+ * it talks to whatever model BRAIN_API_URL, BRAIN_MODEL and BRAIN_API_KEY point to, and
+ * quotes what that model said. With BRAIN_NO_LESSON=1 the lesson steps are skipped.
+ * The result goes to build/smoke-result.txt, one line per step as it goes. Nothing here
+ * is saved to disk: every edit is undone at the end.
+ */
+
+const LIVE = process.env.BRAIN_LIVE === '1';
+const LESSON = process.env.BRAIN_NO_LESSON !== '1';
+const EXTENSION_ID = 'woolc.brain';
+const RESULT_FILE = path.join(__dirname, '..', '..', 'build', 'smoke-result.txt');
+/** Longer than the pause before hints are matched again after an edit. */
+const SETTLE_MS = 900;
+const STEP_TIMEOUT_MS = 10_000;
+/** A real model can take a while to answer. The stand-in answers at once. */
+const TURN_TIMEOUT_MS = LIVE ? 150_000 : STEP_TIMEOUT_MS;
+
+type TeacherItem = Extract<ChatItem, { kind: 'teacher' }>;
+
+function expect(condition: unknown, message: string): asserts condition {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Polls until `read` has something. Fails rather than waiting forever. */
+async function until<T>(read: () => T | undefined, what: string, timeoutMs = STEP_TIMEOUT_MS): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = read();
+    if (value !== undefined) {
+      return value;
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`gave up waiting for ${what}`);
+    }
+    await pause(100);
+  }
+}
+
+/**
+ * The running extension. It is reached through VS Code's own handle for it, because code
+ * loaded by this file would be a second copy that never activated.
+ */
+async function instructor(): Promise<Instructor> {
+  const extension = vscode.extensions.getExtension<Instructor>(EXTENSION_ID);
+  expect(extension, `${EXTENSION_ID} is not loaded`);
+  return extension.activate();
+}
+
+function sampleEditor(): vscode.TextEditor {
+  const editor = vscode.window.visibleTextEditors.find((candidate) => candidate.document.uri.path.endsWith(SAMPLE_FILE));
+  expect(editor, `${SAMPLE_FILE} is not showing`);
+  return editor;
+}
+
+/** Undoes the last edit in the sample editor. That also takes the file back to being unmodified. */
+async function undoLastEdit(): Promise<void> {
+  const editor = sampleEditor();
+  await vscode.window.showTextDocument(editor.document, { viewColumn: editor.viewColumn, preview: false });
+  await vscode.commands.executeCommand('undo');
+  await pause(SETTLE_MS);
+}
+
+function pinnedTitles(app: Instructor): string {
+  return app.brain.pinned.map((hint) => hint.title).join('|');
+}
+
+function pinnedLines(app: Instructor): number[] {
+  return app.brain.pinned.map((hint) => hint.pin.line);
+}
+
+function replies(app: Instructor): TeacherItem[] {
+  return app.chat.conversation.filter((item): item is TeacherItem => item.kind === 'teacher');
+}
+
+/** Waits until the instructor has finished replying and has replied at least `turns` times. */
+function settled(app: Instructor, turns: number, what: string, timeoutMs = TURN_TIMEOUT_MS): Promise<number> {
+  return until(
+    () => (!app.teacher.thinking && app.teacher.turnCount >= turns ? app.teacher.turnCount : undefined),
+    what,
+    timeoutMs,
+  );
+}
+
+async function setAutomaticLooks(on: boolean): Promise<void> {
+  // The setting belongs to the person, not to a folder, so it can only be written there.
+  await vscode.workspace.getConfiguration().update('brain.autoReview', on, vscode.ConfigurationTarget.Global);
+}
+
+/** The start of what the instructor said, so that a real model's words can be read in the report. */
+function indented(text: string): string {
+  return text.trim().split('\n').slice(0, 14).map((line) => `      ${line.slice(0, 160)}`).join('\n');
+}
+
+export async function run(): Promise<void> {
+  const report: string[] = [];
+  let passed = true;
+  const autoLooksBefore = vscode.workspace.getConfiguration().get<boolean>('brain.autoReview', true);
+
+  // The report goes to disk after every step, so that a run that is cut short still shows how far it got.
+  const save = (state: string): void => {
+    mkdirSync(path.dirname(RESULT_FILE), { recursive: true });
+    writeFileSync(RESULT_FILE, [...report, state].join('\n') + '\n');
+  };
+
+  const check = async (name: string, body: (app: Instructor) => Promise<string | undefined>): Promise<void> => {
+    try {
+      const detail = await body(await instructor());
+      report.push(`ok    ${name}${detail ? `  (${detail})` : ''}`);
+    } catch (error) {
+      report.push(`FAIL  ${name}: ${error instanceof Error ? error.message : String(error)}`);
+      passed = false;
+    }
+    save('RUNNING');
+  };
+
+  try {
+    // Out of the way: VS Code's own chat pane on the right.
+    await Promise.resolve(vscode.commands.executeCommand('workbench.action.closeAuxiliaryBar')).catch(() => undefined);
+
+    const loaded = vscode.extensions.getExtension(EXTENSION_ID);
+    report.push(`extension ${EXTENSION_ID} ${loaded?.packageJSON.version ?? '?'} loaded from ${loaded?.extensionPath ?? 'nowhere'}`);
+    if (!LESSON) {
+      report.push('the lesson steps are skipped, as asked (BRAIN_NO_LESSON)');
+    }
+    save('RUNNING');
+
+    await check('the sample lesson pins its hints on the right lines', async (app) => {
+      await app.brain.openLesson(sampleLesson);
+      const hints = app.brain.pinned;
+      expect(hints.length === sampleLesson.hints.length,
+        `only ${hints.length} of ${sampleLesson.hints.length} hints fit: ${JSON.stringify(app.brain.misplaced)}`);
+      for (const hint of hints) {
+        const spot = sampleLesson.hints.find((spec) => spec.id === hint.id)?.spots[0];
+        const expected = spot?.token ?? spot?.text;
+        const line = sampleEditor().document.lineAt(hint.pin.line - 1).text;
+        expect(expected !== undefined && line.includes(expected), `"${hint.id}" sits on a line without "${expected}": ${line}`);
+      }
+      return `${hints.length} hints`;
+    });
+
+    await check('hovering a pinned line offers "Show me"', async (app) => {
+      const hint = app.brain.pinned[0];
+      expect(hint, 'no hint is pinned');
+      const position = new vscode.Position(hint.pin.line - 1, hint.pin.column ?? 1);
+      const hovers = await vscode.commands.executeCommand<vscode.Hover[]>(
+        'vscode.executeHoverProvider', sampleEditor().document.uri, position);
+      const text = (hovers ?? []).map((hover) =>
+        hover.contents.map((part) => (part instanceof vscode.MarkdownString ? part.value : String(part))).join('')).join('\n');
+      expect(text.includes(`command:brain.focusHint?"${hint.id}"`), 'no hover carries a "Show me" link for the hint');
+    });
+
+    let geometryText = '';
+    await check('the focus window opens, draws its arrows, and they sit on their lines', async (app) => {
+      await app.brain.focus('loop-stops-early');
+      const drawn = await until(() => app.brain.focusWindow?.report, 'the popup to report in');
+      expect(app.brain.focusWindow?.hintId === 'loop-stops-early', `the window shows ${app.brain.focusWindow?.hintId}`);
+      expect(drawn.arrows === 1 && drawn.blocks === 2, `unexpected report: ${JSON.stringify(drawn)}`);
+      // The page can be sized a moment after it opens, so give it time to settle before believing it.
+      await pause(1500);
+      const geometry = app.brain.focusWindow?.geometry;
+      expect(geometry, 'the popup did not say where it drew');
+      geometryText = JSON.stringify(geometry);
+      for (const arrow of geometry.arrows) {
+        for (const [end, row] of [[arrow.from, arrow.fromRow], [arrow.to, arrow.toRow]] as const) {
+          expect(row !== undefined && Math.abs(end - row) <= 1.5,
+            `an arrow end is at ${end} but the middle of its line is at ${row}`);
+        }
+      }
+      return `${drawn.arrows} arrow, ${drawn.blocks} blocks`;
+    });
+    report.push(`      the popup measured itself: ${geometryText}`);
+    save('RUNNING');
+
+    await check('the same window is reused for another hint', async (app) => {
+      await app.brain.focus('where-todos-come-from');
+      const drawn = await until(() => app.brain.focusWindow?.report, 'the popup to report in');
+      expect(app.brain.focusWindow?.hintId === 'where-todos-come-from', `the window shows ${app.brain.focusWindow?.hintId}`);
+      expect(drawn.arrows === 2 && drawn.blocks === 3, `unexpected report: ${JSON.stringify(drawn)}`);
+      return `${drawn.arrows} arrows, ${drawn.blocks} blocks`;
+    });
+
+    await check('an action on a pinned note finds its hint', async (app) => {
+      await vscode.commands.executeCommand('brain.focusHint', { contextValue: 'brain-hint:unescaped-html' });
+      expect(app.brain.focusWindow?.hintId === 'unescaped-html', `the window shows ${app.brain.focusWindow?.hintId}`);
+    });
+
+    await check('adding a line moves the pins and the popup with it', async (app) => {
+      const before = pinnedLines(app);
+      await sampleEditor().edit((builder) => builder.insert(new vscode.Position(0, 0), '// a line added by the smoke test\n'));
+      await pause(SETTLE_MS);
+      expect(pinnedLines(app).join(',') === before.map((line) => line + 1).join(','),
+        `pins went from ${before} to ${pinnedLines(app)}`);
+      expect(app.brain.focusWindow?.hintId === 'unescaped-html', 'the popup stopped showing its hint');
+      await undoLastEdit();
+      expect(pinnedLines(app).join(',') === before.join(','), `pins did not come back: ${pinnedLines(app)} instead of ${before}`);
+    });
+
+    await check('a rewritten line takes its hint off the screen, and undo brings it back', async (app) => {
+      const editor = sampleEditor();
+      const hint = app.brain.pinned.find((candidate) => candidate.id === 'shorter-not-done');
+      expect(hint, 'the hint "shorter-not-done" is not pinned');
+      await editor.edit((builder) => builder.replace(editor.document.lineAt(hint.pin.line - 1).range, '// rewritten by the smoke test'));
+      await pause(SETTLE_MS);
+      expect(!app.brain.pinned.some((candidate) => candidate.id === 'shorter-not-done'),
+        'the hint is still pinned after its line was rewritten');
+      expect(app.brain.misplaced.some((candidate) => candidate.id === 'shorter-not-done'), 'the dropped hint was not reported');
+      await undoLastEdit();
+      expect(app.brain.pinned.some((candidate) => candidate.id === 'shorter-not-done'), 'the hint did not come back after undo');
+    });
+
+    await check('the chat panel opens and shows how to start', async (app) => {
+      await app.chat.reveal();
+      const drawn = await until(() => (app.chat.lastReport && app.chat.lastReport.items > 0 ? app.chat.lastReport : undefined),
+        'the chat panel to draw');
+      expect(app.chat.conversation.some((item) => item.kind === 'note' && item.text.includes('Type what you want to build')),
+        'the panel does not say how to start');
+      return `${drawn.items} message`;
+    });
+
+    await check('ending the lesson clears the hints', async (app) => {
+      await vscode.commands.executeCommand('brain.endLesson');
+      expect(app.brain.pinned.length === 0, 'hints are still pinned after clearing');
+      await app.brain.openLesson(sampleLesson);
+      expect(app.brain.pinned.length === sampleLesson.hints.length, 'the hints did not come back');
+    });
+
+    if (LESSON) {
+      await lessonSteps(check, report, save);
+    }
+
+    // Anyone looking at the window from outside can ask for it to be held open on a known picture.
+    const holdSeconds = Number(process.env.BRAIN_HOLD_SECONDS ?? 0);
+    if (holdSeconds > 0) {
+      const app = await instructor();
+      await app.chat.reveal();
+      await app.brain.openLesson(sampleLesson);
+      await app.brain.focus('loop-stops-early');
+      report.push(`holding on hint: ${app.brain.focusWindow?.hintId}`);
+      save('HOLDING');
+      await pause(holdSeconds * 1000);
+    }
+  } catch (error) {
+    report.push(`FAIL  the check itself broke: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+    passed = false;
+  }
+
+  for (const document of vscode.workspace.textDocuments.filter((candidate) => candidate.isDirty)) {
+    // A save prompt would stop the window from closing, so nothing may be left unsaved.
+    await vscode.window.showTextDocument(document);
+    await vscode.commands.executeCommand('workbench.action.files.revert');
+    report.push(`FAIL  ${document.uri.toString()} still had unsaved changes; they were discarded`);
+    passed = false;
+  }
+  // Leave every setting as it was found.
+  if (vscode.workspace.getConfiguration().get<boolean>('brain.autoReview') !== autoLooksBefore) {
+    await setAutomaticLooks(autoLooksBefore);
+  }
+
+  save(passed ? 'PASSED' : 'FAILED');
+  await vscode.commands.executeCommand('workbench.action.closeWindow');
+}
+
+type Check = (name: string, body: (app: Instructor) => Promise<string | undefined>) => Promise<void>;
+
+/** A whole lesson: a goal goes to the model, the reply is shown, and the instructor follows an edit. */
+async function lessonSteps(check: Check, report: string[], save: (state: string) => void): Promise<void> {
+  let firstReply = '';
+  await check(LIVE
+    ? 'a lesson: the goal goes to the model, and a reply comes back'
+    : 'a lesson: the goal is sent, the reply is shown, and its hints are pinned', async (app) => {
+    await setAutomaticLooks(true);
+    await app.chat.reveal();
+    await app.teacher.start(MOCK_GOAL);
+    await settled(app, 1, 'the first reply');
+    const first = replies(app)[0];
+    expect(first, 'no reply is in the conversation');
+    firstReply = first.text;
+    expect(first.state === 'done', `the reply did not arrive: ${first.error ?? first.state}`);
+    if (!LIVE) {
+      expect(first.text === MOCK_FIRST_TEXT, 'the first reply is not in the conversation');
+      expect(pinnedTitles(app) === MOCK_FIRST_PINNED, `pinned: ${pinnedTitles(app)}`);
+      expect(first.hints.some((card) => card.title === MOCK_WAITING_TITLE && card.line === undefined),
+        'the hint about a file that does not exist yet is not waiting in the chat');
+    }
+    return `${app.brain.pinned.length} hint(s) pinned, ${first.hints.filter((card) => card.line === undefined).length} waiting`;
+  });
+  if (LIVE && firstReply) {
+    report.push('', 'What the instructor said first:', indented(firstReply), '');
+    save('RUNNING');
+  }
+
+  await check('the chat panel really drew the whole conversation', async (app) => {
+    const drawn = await until(() => {
+      const size = app.chat.conversation.length;
+      return size > 0 && app.chat.lastReport?.items === size ? app.chat.lastReport : undefined;
+    }, 'the chat panel to draw the conversation');
+    return `${drawn.items} messages`;
+  });
+
+  let secondReply = '';
+  await check('editing a file makes the instructor look again by itself', async (app) => {
+    const before = app.teacher.turnCount;
+    await sampleEditor().edit((builder) => builder.insert(new vscode.Position(0, 0), '// a line added by the smoke test\n'));
+    await settled(app, before + 1, 'the instructor to look at the edit', TURN_TIMEOUT_MS + 15_000);
+    const after = replies(app).at(-1);
+    secondReply = after?.text ?? '';
+    expect(after?.state === 'done', `the second reply did not arrive: ${after?.error ?? after?.state}`);
+    if (!LIVE) {
+      expect(pinnedTitles(app) === MOCK_LATER_PINNED, `pinned after the edit: ${pinnedTitles(app)}`);
+    }
+    await setAutomaticLooks(false);
+    await undoLastEdit();
+    return `${app.brain.pinned.length} hint(s) pinned after the edit`;
+  });
+  if (LIVE && secondReply) {
+    report.push('', 'What the instructor said after the edit:', indented(secondReply), '');
+    save('RUNNING');
+  }
+
+  await check('a button asks the instructor for a reply', async (app) => {
+    const before = app.teacher.turnCount;
+    await app.teacher.check();
+    await settled(app, before + 1, 'the reply to the button');
+    expect(replies(app).at(-1)?.state === 'done', `the reply did not arrive: ${replies(app).at(-1)?.error}`);
+    expect(app.chat.conversation.some((item) => item.kind === 'learner' && item.action && item.text === 'Check my work'),
+      'the press is not in the conversation');
+  });
+
+  await check('ending the lesson clears the hints and the conversation', async (app) => {
+    await vscode.commands.executeCommand('brain.endLesson');
+    expect(!app.teacher.active, 'the lesson is still running');
+    expect(app.brain.pinned.length === 0, 'hints are still pinned');
+    expect(app.chat.conversation.every((item) => item.kind === 'note'), 'the conversation is still there');
+  });
+
+  await check('"Check my work" before any goal still gets an answer', async (app) => {
+    await setAutomaticLooks(true);
+    await app.chat.reveal();
+    await app.teacher.check();
+    await settled(app, 1, 'the first reply');
+    expect(app.teacher.active, 'the look did not begin a lesson');
+    expect(replies(app)[0]?.state === 'done', `the reply did not arrive: ${replies(app)[0]?.error}`);
+    expect(app.chat.conversation.some((item) => item.kind === 'learner' && item.action && item.text === 'Check my work'),
+      'the press is not in the conversation');
+    await vscode.commands.executeCommand('brain.endLesson');
+    return 'the work was looked at';
+  });
+}

@@ -1,0 +1,47 @@
+# Changelog
+
+Changes are noted here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and version numbers follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.2.0] - 2026-11-29
+
+The first public version. Before it there were a few private builds made the day before,
+numbered 0.1.x, which started as a skeleton that showed five hand-written hints.
+
+### Added
+
+- A Brain panel where the learner says what they want to build and talks to the instructor.
+- A model connection that speaks the OpenAI request format, with a setup menu that knows
+  the addresses of Z.ai, DeepSeek, OpenAI, OpenRouter and Ollama, and fetches the list of
+  models from whichever service is chosen, so that model names never have to be typed.
+- The instructor's rules. It assumes the learner is new to programming: it explains every
+  term the first time it comes up, says what each of the learner's new lines does, and
+  teaches how code is laid out (what goes on its own line, how far to indent) the first
+  time it comes up. It gives one small step at a time, says why, ends with a check, never
+  writes code for the learner, and names a mistake only after the learner has had a try.
+- Hints from the instructor are pinned to lines of the learner's code: a tinted line with
+  a short label after it, and a note on the line. Hovering a marked line offers **Show
+  me**, which opens the focus window: only the places a hint connects, with arrows between them.
+- After the learner stops typing, or runs a command in the terminal, the instructor looks
+  at the work by itself. It is shown exactly which lines were put in or taken out since
+  its last look, so that it talks about the real change. This can be switched off.
+- **Check my work**, **Next step** and **Bigger hint** buttons, and **Stop** for a reply
+  that is taking too long. Every button answers every press: with no goal yet, **Check my
+  work** begins the lesson with a look at the open code.
+- A conversation is kept with its project folder and comes back when the folder is reopened.
+- A setting to let the model think in private before answering, which can be switched off
+  for a model that thinks for a long time.
+- The API key is kept in VS Code's secret storage, never in a settings file.
+- Files that often hold secrets (`.env`, keys, credentials) are never sent to the model.
+- A sample lesson with hand-written hints that needs no model, for trying the display.
+- Checks: unit tests, a stand-in model service, and a run of the whole thing inside a real
+  VS Code window.
+- A way to run a whole lesson with nobody at the keyboard, for pictures: the instructor is
+  a real model and the learner is the same model told to do only what the instructor says.
+- A build that runs on every push, and a GitHub release with the installable package in it
+  whenever a version is tagged.
+
+[Unreleased]: https://github.com/woolcoxm/VisualCodeBrains/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/woolcoxm/VisualCodeBrains/releases/tag/v0.2.0

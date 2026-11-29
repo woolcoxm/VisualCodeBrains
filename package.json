@@ -1,0 +1,173 @@
+{
+  "name": "brain",
+  "displayName": "Brain",
+  "description": "A coding instructor that guides you through building a project and pins hints to your code, without ever writing it for you.",
+  "version": "0.2.0",
+  "publisher": "woolc",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/woolcoxm/VisualCodeBrains.git"
+  },
+  "bugs": {
+    "url": "https://github.com/woolcoxm/VisualCodeBrains/issues"
+  },
+  "homepage": "https://github.com/woolcoxm/VisualCodeBrains#readme",
+  "keywords": [
+    "learning",
+    "education",
+    "tutor",
+    "teaching",
+    "coding instructor",
+    "hints"
+  ],
+  "galleryBanner": {
+    "color": "#1e1e1e",
+    "theme": "dark"
+  },
+  "engines": {
+    "vscode": "^1.146.0"
+  },
+  "categories": [
+    "Education",
+    "Other"
+  ],
+  "main": "./out/src/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "brain.startLesson",
+        "title": "Brain: Start a lesson",
+        "icon": "$(lightbulb)"
+      },
+      {
+        "command": "brain.chooseModel",
+        "title": "Brain: Choose the model",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "brain.toggleAutoReview",
+        "title": "Brain: Pause or resume automatic looks",
+        "icon": "$(debug-pause)"
+      },
+      {
+        "command": "brain.showSample",
+        "title": "Brain: Show the sample lesson (no model needed)",
+        "icon": "$(book)"
+      },
+      {
+        "command": "brain.endLesson",
+        "title": "Brain: End the lesson and clear hints",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "brain.openFocus",
+        "title": "Brain: Open a hint in the focus window"
+      },
+      {
+        "command": "brain.focusHint",
+        "title": "Brain: Show me the connected code",
+        "icon": "$(eye)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "brain",
+          "title": "Brain",
+          "icon": "media/brain.svg"
+        }
+      ]
+    },
+    "views": {
+      "brain": [
+        {
+          "type": "webview",
+          "id": "brain.chat",
+          "name": "Brain"
+        }
+      ]
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "brain.focusHint",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "brain.toggleAutoReview",
+          "when": "view == brain.chat",
+          "group": "navigation@1"
+        },
+        {
+          "command": "brain.chooseModel",
+          "when": "view == brain.chat",
+          "group": "navigation@2"
+        },
+        {
+          "command": "brain.endLesson",
+          "when": "view == brain.chat",
+          "group": "navigation@3"
+        }
+      ],
+      "comments/comment/title": [
+        {
+          "command": "brain.focusHint",
+          "when": "comment =~ /^brain-hint:/",
+          "group": "navigation@1"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Brain",
+      "properties": {
+        "brain.apiUrl": {
+          "type": "string",
+          "scope": "application",
+          "default": "",
+          "markdownDescription": "The address of the model service, including its version path. Set it with the **Brain: Choose the model** command; the command knows the addresses of the common services."
+        },
+        "brain.model": {
+          "type": "string",
+          "scope": "application",
+          "default": "",
+          "description": "The name of the model to ask, as the service writes it."
+        },
+        "brain.autoReview": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "Have the instructor look at your work on its own after you stop typing, or run a command in the terminal."
+        },
+        "brain.thinking": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "Let the model think in private before answering. Replies take longer but can be better. Switch it off for a model that thinks for a long time: quicker replies, though a few services do not understand the request to stop."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p tsconfig.json && tsc -p tsconfig.webview.json",
+    "test": "npm run compile && node --test out/test",
+    "preview": "npm run compile && node ./out/tools/buildPreview.js",
+    "try": "npm run compile && node ./out/tools/tryModel.js",
+    "smoke": "npm run compile && node ./out/tools/smoke.js",
+    "package": "npm run compile && npx --yes @vscode/vsce package --allow-missing-repository",
+    "deploy": "npm run compile && node ./out/tools/installVscode.js",
+    "demo": "npm run compile && node ./out/tools/demo.js"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/vscode": "^1.146.0",
+    "typescript": "^7.0.2"
+  }
+}

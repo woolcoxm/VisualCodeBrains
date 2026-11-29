@@ -1,0 +1,34 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "compile",
+      "type": "shell",
+      "command": "npm run compile",
+      "group": "build",
+      "problemMatcher": "$tsc"
+    },
+    {
+      "label": "watch extension",
+      "type": "shell",
+      "command": "tsc -w -p tsconfig.json",
+      "isBackground": true,
+      "group": "build",
+      "problemMatcher": "$tsc-watch"
+    },
+    {
+      "label": "watch popup",
+      "type": "shell",
+      "command": "tsc -w -p tsconfig.webview.json",
+      "isBackground": true,
+      "group": "build",
+      "problemMatcher": "$tsc-watch"
+    },
+    {
+      "label": "watch",
+      "dependsOn": ["watch extension", "watch popup"],
+      "dependsOrder": "parallel",
+      "problemMatcher": []
+    }
+  ]
+}

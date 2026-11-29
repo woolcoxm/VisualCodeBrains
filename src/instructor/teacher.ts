@@ -1,0 +1,339 @@
+import type { ChatPort, HintCard } from '../contract/chat';
+import type { ResolvedLesson } from '../contract/resolve';
+import type { HintSpec, ResolvedHint } from '../contract/types';
+import type { Snapshot } from './context';
+import { ModelError, type ChatMessage } from './model';
+import { INSTRUCTOR_PROMPT, learnerMessage } from './prompt';
+import type { PinSummary } from './prompt';
+import { parseReply, visibleText } from './protocol';
+
+export type AskModel = (messages: ChatMessage[], onText: (piece: string) => void, signal: AbortSignal) => Promise<string>;
+
+/** What the instructor needs from the editor to work. */
+export interface TeacherPorts {
+  ask: AskModel;
+  /** What there is to see of the learner's work right now. */
+  snapshot: () => Promise<Snapshot>;
+  /** Puts hints on screen in place of those already there. */
+  pin: (hints: HintSpec[]) => Promise<ResolvedLesson>;
+  /** Where the hints on screen are now, after the learner may have moved code around. */
+  onScreen: () => PinSummary[];
+  chat: ChatPort;
+}
+
+/** Enough to pick a lesson up again after the editor was closed. */
+export interface LessonState {
+  /** What the learner wants to build. Empty when they asked for a look before saying. */
+  goal: string;
+  history: ChatMessage[];
+  turns: number;
+  hintsSoFar: number;
+}
+
+/** One request for a reply. `remember` is what later turns are told the learner said, when that is shorter than `text`. */
+type Turn = { kind: 'say' | 'review'; text: string; remember?: string };
+
+/** The most messages kept from earlier turns. */
+const HISTORY_MESSAGES = 20;
+const MESSAGE_CHARS = 4_000;
+
+const NEXT_STEP = 'I have finished this step. What is the next one?';
+const BIGGER_HINT = 'I am stuck on this step. Give me a more specific hint, but still do not write the code for me.';
+const CHECK = 'The learner asks you to check their work. Look at the files and at anything under <terminal>. Say what is right so far, then give the next step or the next question.';
+const FIRST_LOOK = 'The learner has not said what they want to build, and has asked you to check their work. Look at <files>. Say in one or two sentences what the code does as it stands and anything that stands out, without writing code. Then ask what they want to build or change.';
+const SAY_THE_GOAL_FIRST = 'Tell me first what you want to build: type it in the box below and press Enter. I will then guide you step by step.';
+
+/**
+ * The instructor. It runs a lesson: takes what the learner wants to build, asks the model
+ * for the next step, shows the reply, and pins the hints that came with it. It never
+ * touches the learner's files: it only reads them, to show them to the model.
+ *
+ * A lesson starts either with what the learner wants to build, or with a look at work
+ * they already have. Either way, every button always answers.
+ */
+export class Teacher {
+  /** Told whenever the lesson changes in a way worth saving. No lesson means `undefined`. */
+  onChanged: ((state: LessonState | undefined) => void) | undefined;
+
+  private goal = '';
+  /** A conversation has begun, whether or not the goal has been said yet. */
+  private started = false;
+  private history: ChatMessage[] = [];
+  private turns = 0;
+  private hintsSoFar = 0;
+  private running: { generation: number; controller: AbortController } | undefined;
+  private queued: Turn[] = [];
+  private generation = 0;
+
+  constructor(private readonly ports: TeacherPorts) {}
+
+  /** Whether a lesson is under way. */
+  get active(): boolean {
+    return this.started;
+  }
+
+  /** Whether the learner has said what they want to build. */
+  get hasGoal(): boolean {
+    return this.goal !== '';
+  }
+
+  /** Whether a reply is being waited for. */
+  get thinking(): boolean {
+    return this.running !== undefined;
+  }
+
+  /** How many replies the lesson has had. */
+  get turnCount(): number {
+    return this.turns;
+  }
+
+  /** Starts a lesson from what the learner wants to build, and asks for the first step. */
+  start(goal: string): Promise<void> {
+    const words = goal.trim();
+    if (!words) {
+      return Promise.resolve();
+    }
+    this.freshStart();
+    this.goal = words;
+    this.ports.chat.reset(words);
+    this.changed();
+    return this.run({
+      kind: 'say',
+      text: `This is what I want to build: ${words}. Tell me roughly how many steps it will take, then give me the first one.`,
+      remember: `This is what I want to build: ${words}.`,
+    });
+  }
+
+  /** Something the learner typed. With no lesson yet, it becomes the goal. */
+  say(text: string): Promise<void> {
+    const words = text.trim();
+    if (!words) {
+      return Promise.resolve();
+    }
+    if (!this.started) {
+      return this.start(words);
+    }
+    this.ports.chat.learner(words);
+    if (!this.goal) {
+      // The lesson began with a look; this is the goal.
+      this.goal = words;
+      this.ports.chat.setGoal(words);
+      return this.run({
+        kind: 'say',
+        text: `This is what I want to build: ${words}. Tell me roughly how many steps it will take, then give me the next step.`,
+        remember: `This is what I want to build: ${words}.`,
+      });
+    }
+    return this.run({ kind: 'say', text: words });
+  }
+
+  nextStep(): Promise<void> {
+    return this.askFor('Next step', NEXT_STEP);
+  }
+
+  biggerHint(): Promise<void> {
+    return this.askFor('Bigger hint', BIGGER_HINT);
+  }
+
+  /** Looks at the work because the learner asked. Before any goal, that is how a lesson begins. */
+  check(): Promise<void> {
+    if (!this.started) {
+      this.freshStart();
+      this.ports.chat.reset('');
+      this.ports.chat.learner('Check my work', true);
+      this.changed();
+      return this.run({
+        kind: 'review',
+        text: FIRST_LOOK,
+        remember: 'The learner asked for a check of the work before saying what they want to build.',
+      });
+    }
+    this.ports.chat.learner('Check my work', true);
+    return this.run({ kind: 'review', text: CHECK });
+  }
+
+  /** Looks at the work without being asked, after an edit or a command. */
+  reviewAutomatically(text: string): Promise<void> {
+    if (!this.started) {
+      return Promise.resolve();
+    }
+    return this.run({ kind: 'review', text });
+  }
+
+  /** Drops the reply being waited for. The learner can then say something else. */
+  interrupt(): void {
+    this.queued = [];
+    this.running?.controller.abort();
+  }
+
+  /** Ends the lesson and forgets it. */
+  end(): void {
+    this.interrupt();
+    this.generation += 1;
+    this.running = undefined;
+    this.started = false;
+    this.goal = '';
+    this.history = [];
+    this.turns = 0;
+    this.queued = [];
+    this.ports.chat.reset('');
+    this.ports.chat.status('idle', 'Ready. Type what you want to build');
+    this.changed();
+  }
+
+  save(): LessonState {
+    return { goal: this.goal, history: this.history, turns: this.turns, hintsSoFar: this.hintsSoFar };
+  }
+
+  /** Brings back a saved conversation. The hints are not saved: the learner asks for a look to get them again. */
+  restore(state: LessonState | undefined): void {
+    if (!state?.goal || !Array.isArray(state.history)) {
+      return;
+    }
+    this.goal = state.goal;
+    this.started = true;
+    this.history = state.history.filter((message) => message && typeof message.content === 'string');
+    this.turns = state.turns ?? 0;
+    this.hintsSoFar = state.hintsSoFar ?? 0;
+    this.ports.chat.show(this.goal, this.history);
+    this.ports.chat.note('This is where the conversation stood. The hints are not on screen any more: choose **Check my work** to get them back.');
+    this.ports.chat.status('idle', 'Watching for your edits');
+  }
+
+  /** Forgets any earlier lesson so that a new one can begin. */
+  private freshStart(): void {
+    this.generation += 1;
+    this.running?.controller.abort();
+    this.running = undefined;
+    this.goal = '';
+    this.started = true;
+    this.history = [];
+    this.turns = 0;
+    this.hintsSoFar = 0;
+    this.queued = [];
+  }
+
+  private askFor(label: string, words: string): Promise<void> {
+    if (!this.started) {
+      this.ports.chat.note(SAY_THE_GOAL_FIRST);
+      return Promise.resolve();
+    }
+    this.ports.chat.learner(label, true);
+    return this.run({ kind: 'say', text: words });
+  }
+
+  private async run(input: Turn): Promise<void> {
+    if (this.running) {
+      // One of each kind is kept, so that a burst of edits leads to one look, not ten.
+      this.queued = [...this.queued.filter((turn) => turn.kind !== input.kind), input];
+      return;
+    }
+    const generation = this.generation;
+    const controller = new AbortController();
+    this.running = { generation, controller };
+    // A turn whose lesson was ended or restarted while it waited is left to finish quietly.
+    const overtaken = (): boolean => generation !== this.generation;
+    const id = this.ports.chat.begin();
+    this.ports.chat.status('thinking');
+    let raw = '';
+
+    try {
+      const snapshot = await this.ports.snapshot();
+      if (overtaken()) {
+        return;
+      }
+      const request: ChatMessage[] = [
+        { role: 'system', content: INSTRUCTOR_PROMPT },
+        ...this.history,
+        { role: 'user', content: learnerMessage({ text: input.text, snapshot, onScreen: this.ports.onScreen() }) },
+      ];
+      raw = await this.ports.ask(request, (piece) => {
+        raw += piece;
+        if (!overtaken()) {
+          this.ports.chat.stream(id, visibleText(raw));
+        }
+      }, controller.signal);
+      if (overtaken()) {
+        return;
+      }
+      const reply = parseReply(raw, this.hintsSoFar + 1);
+      this.hintsSoFar += reply.hints.length;
+      const lesson = await this.ports.pin(reply.hints);
+      if (overtaken()) {
+        return;
+      }
+      for (const warning of reply.warnings) {
+        console.warn(`Brain: ${warning}`);
+      }
+      this.history = trimHistory([
+        ...this.history,
+        { role: 'user', content: input.remember ?? input.text },
+        { role: 'assistant', content: reply.text },
+      ]);
+      this.turns += 1;
+      this.ports.chat.end(id, {
+        text: reply.text,
+        hints: [...lesson.hints.map(toCard), ...lesson.lost.map(toWaitingCard)],
+        state: 'done',
+      });
+      this.changed();
+    } catch (error) {
+      if (overtaken()) {
+        return;
+      }
+      const stopped = controller.signal.aborted;
+      if (!stopped) {
+        console.warn('Brain: a reply did not arrive.', error);
+      }
+      this.ports.chat.end(id, {
+        text: visibleText(raw),
+        hints: [],
+        state: stopped ? 'stopped' : 'failed',
+        error: stopped ? undefined : describe(error),
+      });
+    } finally {
+      if (!overtaken()) {
+        this.running = undefined;
+        this.ports.chat.status('idle', 'Watching for your edits');
+        const next = this.queued.shift();
+        if (next) {
+          await this.run(next);
+        }
+      }
+    }
+  }
+
+  private changed(): void {
+    this.onChanged?.(this.started ? this.save() : undefined);
+  }
+}
+
+function toCard(hint: ResolvedHint): HintCard {
+  return { id: hint.id, kind: hint.kind, title: hint.title, body: hint.body, file: hint.pin.file, line: hint.pin.line };
+}
+
+/** A hint that could not be pinned: usually one about a file the learner has yet to create. */
+function toWaitingCard(hint: ResolvedLesson['lost'][number]): HintCard {
+  return {
+    id: hint.id,
+    kind: hint.kind,
+    title: hint.title,
+    body: '',
+    file: hint.file,
+    reason: hint.missingFile ? `Waiting for "${hint.file}" to exist.` : 'Brain could not find the line this is about.',
+  };
+}
+
+function trimHistory(history: ChatMessage[]): ChatMessage[] {
+  return history.slice(-HISTORY_MESSAGES).map((message) =>
+    message.content.length > MESSAGE_CHARS
+      ? { ...message, content: `${message.content.slice(0, MESSAGE_CHARS)}...` }
+      : message);
+}
+
+function describe(error: unknown): string {
+  if (error instanceof ModelError) {
+    return error.advice ? `${error.message} ${error.advice}` : error.message;
+  }
+  return error instanceof Error ? error.message : String(error);
+}

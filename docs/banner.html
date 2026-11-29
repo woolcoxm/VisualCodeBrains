@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Brain: banner</title>
+<!--
+  The repository's banner, at 1280 x 640. Everything in it comes from one real picture of the
+  finished lesson (05-game-running.png): the editor with the Brain panel as the framed picture
+  on the right, and the game out of the same picture as the small card over it. The title is
+  the only thing drawn for the banner. To get banner.png from this page, open it in a browser
+  window exactly 1280 x 640 and take a picture. With Edge:
+    msedge --headless=new --hide-scrollbars --force-device-scale-factor=1 --window-size=1280,640
+           --screenshot=banner.png file:///.../docs/banner.html
+-->
+<style>
+  html, body { margin: 0; width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    position: relative;
+    background: #14161a;
+    color: #e8e8e8;
+    font-family: "Segoe UI", system-ui, sans-serif;
+  }
+  /* Faint graph paper, and a soft glow from the top left. */
+  body::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+  body::after {
+    content: "";
+    position: absolute;
+    width: 900px;
+    height: 900px;
+    left: -260px;
+    top: -430px;
+    border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(79, 166, 255, 0.2), transparent);
+  }
+  .text {
+    position: absolute;
+    left: 56px;
+    top: 0;
+    height: 100%;
+    width: 500px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .logo {
+    width: 104px;
+    height: 104px;
+    border-radius: 26px;
+    background: linear-gradient(145deg, #2d3d4f, #1a212b);
+    box-shadow: 0 14px 38px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    display: grid;
+    place-items: center;
+  }
+  .logo svg { width: 62px; height: 62px; color: #4fa6ff; }
+  h1 {
+    margin: 22px 0 0;
+    font-size: 96px;
+    line-height: 1;
+    font-weight: 700;
+    letter-spacing: -3px;
+  }
+  .tag {
+    margin: 12px 0 0;
+    font-size: 32px;
+    line-height: 1.2;
+    font-weight: 600;
+    color: #6fb6ff;
+  }
+  .pitch {
+    margin: 14px 0 0;
+    font-size: 22px;
+    line-height: 1.5;
+    color: #c9ced6;
+    max-width: 440px;
+  }
+  .pills { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; width: 460px; }
+  .pill {
+    font-size: 17px;
+    font-weight: 600;
+    padding: 7px 15px;
+    border-radius: 999px;
+    border: 1px solid;
+    white-space: nowrap;
+  }
+  .pill.blue { color: #6fb6ff; border-color: rgba(111, 182, 255, 0.55); background: rgba(79, 166, 255, 0.12); }
+  .pill.purple { color: #d9a3d4; border-color: rgba(217, 163, 212, 0.55); background: rgba(197, 134, 192, 0.12); }
+  .pill.green { color: #9fdcab; border-color: rgba(159, 220, 171, 0.55); background: rgba(137, 209, 133, 0.12); }
+
+  /* The lesson picture, 2560 x 1440: the Brain panel and the editor (the left 1494 pixels), in
+     a frame; and the game, out of the same picture (the canvas, 503 by 501 pixels at 1500, 148),
+     over the corner of the frame. */
+  .shot, .game { position: absolute; overflow: hidden; }
+  .shot, .game img { width: 2560px; height: 1440px; max-width: none; display: block; }
+  .shot {
+    left: 700px;
+    top: 75px;
+    width: 508px;
+    height: 490px;
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+  }
+  .shot img { transform: scale(0.3403); transform-origin: 0 0; }
+  .game {
+    left: 1050px;
+    top: 345px;
+    width: 220px;
+    height: 219px;
+    border-radius: 12px;
+    border: 2px solid #2a2d33;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
+  }
+  .game img { transform: scale(0.4375) translate(-1500px, -148px); transform-origin: 0 0; }
+</style>
+</head>
+<body>
+  <div class="text">
+    <div class="logo">
+      <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <path fill="currentColor" d="M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm3 5v2h7V8H7zm0 4v2h4v-2H7zm12-4.5-3 3 3 3 1.4-1.4-1.6-1.6 1.6-1.6L19 7.5z"/>
+      </svg>
+    </div>
+    <h1>Brain</h1>
+    <p class="tag">A coding instructor for VS Code</p>
+    <p class="pitch">Tells you the next step, explains why, and pins hints to your code. It never writes the code for you.</p>
+    <div class="pills">
+      <span class="pill blue">One step at a time</span>
+      <span class="pill purple">Hints on your lines</span>
+      <span class="pill green">Never writes code</span>
+    </div>
+  </div>
+  <div class="shot"><img src="05-game-running.png" alt=""></div>
+  <div class="game"><img src="05-game-running.png" alt=""></div>
+</body>
+</html>

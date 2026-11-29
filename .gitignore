@@ -1,0 +1,9 @@
+node_modules/
+out/
+build/
+*.vsix
+*.log
+.vscode-test/
+# Files the sample lesson asks the learner to create.
+todos.json
+todos.html

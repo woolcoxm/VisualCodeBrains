@@ -1,0 +1,22 @@
+# Only what the extension needs while it runs goes into the package.
+.vscode/**
+.vscodeignore
+.gitignore
+src/**
+test/**
+tools/**
+smoke/**
+demo/**
+support/**
+build/**
+.github/**
+docs/**
+node_modules/**
+out/test/**
+out/tools/**
+out/smoke/**
+out/support/**
+out/demo/**
+out/**/*.map
+package-lock.json
+*.vsix

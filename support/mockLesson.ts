@@ -1,0 +1,56 @@
+import type { MockCall } from './mockModel';
+
+/** What the learner asks for in the end-to-end check. */
+export const MOCK_GOAL = 'Add a "done" command to the to-do list';
+/** The model name the check uses. It only has to be sent back the same way. */
+export const MOCK_MODEL = 'mock-model';
+/** What the stand-in says the first time. */
+export const MOCK_FIRST_TEXT = 'Step 1 of about 4: add a branch for a new command. **Which** argument tells you what the command is?';
+/** The titles of the hints of the first reply, as they end up pinned. */
+export const MOCK_FIRST_PINNED = 'Add the done command';
+/** The titles of the hints of every later reply. */
+export const MOCK_LATER_PINNED = 'Wire up the command';
+/** The title of a hint about a file that does not exist yet. */
+export const MOCK_WAITING_TITLE = 'A file for later';
+
+const block = (hints: unknown): string => `\`\`\`brain\n${JSON.stringify({ hints })}\n\`\`\``;
+
+/**
+ * What the stand-in model answers in the end-to-end check: a first step the first time,
+ * and a last step after that. It never looks at what it was asked: the check is about
+ * everything around the model, not the model.
+ */
+export function mockReply(_call: MockCall, index: number): string {
+  if (index === 0) {
+    return `${MOCK_FIRST_TEXT}\n\n${block([
+      {
+        kind: 'task',
+        title: MOCK_FIRST_PINNED,
+        body: 'A new command starts where the others are told apart.',
+        spots: [{ file: 'sample/todo.js', text: 'if (args[0] === "add") {', token: 'args[0] === "add"', tag: 'the branch to copy' }],
+      },
+      { kind: 'task', title: MOCK_WAITING_TITLE, body: 'Not yet.', spots: [{ file: 'done.js', text: '' }] },
+    ])}`;
+  }
+  return 'Good: the new branch is in. Last step: call the printer once, at the very end. It is right when every to-do is printed.\n\n' +
+    block([
+      {
+        kind: 'task',
+        title: MOCK_LATER_PINNED,
+        body: 'One call, after the branch.',
+        spots: [{ file: 'sample/todo.js', text: 'printTodos(todos);', token: 'printTodos' }],
+      },
+    ]);
+}
+
+/** Whether the first request carried what it should have, for the end of the check to say. */
+export function firstRequestLooksRight(call: MockCall | undefined): Record<string, boolean> {
+  const messages = call?.messages ?? [];
+  const last = messages.at(-1)?.content ?? '';
+  return {
+    'the rules for the instructor': messages[0]?.role === 'system' && (messages[0]?.content ?? '').includes('You never write the program for the learner'),
+    "the learner's goal": last.includes(`<learner>\nThis is what I want to build: ${MOCK_GOAL}.`),
+    "the learner's files, with line numbers": last.includes('<files>') && last.includes('   1|// A tiny to-do list'),
+    'the key that was entered': call?.authorization === 'Bearer test-key',
+  };
+}

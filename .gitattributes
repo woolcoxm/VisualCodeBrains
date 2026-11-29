@@ -1,0 +1,4 @@
+# Text files are stored with the same line endings everywhere, whatever the platform.
+* text=auto eol=lf
+*.png binary
+*.vsix binary
