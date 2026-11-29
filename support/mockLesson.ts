@@ -1,3 +1,4 @@
+import { textOf } from '../src/instructor/model';
 import type { MockCall } from './mockModel';
 
 /** What the learner asks for in the end-to-end check. */
@@ -15,12 +16,19 @@ export const MOCK_WAITING_TITLE = 'A file for later';
 
 const block = (hints: unknown): string => `\`\`\`brain\n${JSON.stringify({ hints })}\n\`\`\``;
 
+/** What the stand-in says when a picture came with the request. */
+export const MOCK_SEEN_PICTURE = 'A picture came with this message:';
+
 /**
  * What the stand-in model answers in the end-to-end check: a first step the first time,
- * and a last step after that. It never looks at what it was asked: the check is about
- * everything around the model, not the model.
+ * and a last step after that. It never looks at what it was asked, with one exception: it
+ * says how many pictures it was shown, since the check is about everything around the
+ * model, and a picture is part of that.
  */
-export function mockReply(_call: MockCall, index: number): string {
+export function mockReply(call: MockCall, index: number): string {
+  if (call.pictures > 0) {
+    return `${MOCK_SEEN_PICTURE} ${call.pictures}.\n\n${block([])}`;
+  }
   if (index === 0) {
     return `${MOCK_FIRST_TEXT}\n\n${block([
       {
@@ -46,9 +54,9 @@ export function mockReply(_call: MockCall, index: number): string {
 /** Whether the first request carried what it should have, for the end of the check to say. */
 export function firstRequestLooksRight(call: MockCall | undefined): Record<string, boolean> {
   const messages = call?.messages ?? [];
-  const last = messages.at(-1)?.content ?? '';
+  const last = textOf(messages.at(-1)?.content ?? '');
   return {
-    'the rules for the instructor': messages[0]?.role === 'system' && (messages[0]?.content ?? '').includes('You never write the program for the learner'),
+    'the rules for the instructor': messages[0]?.role === 'system' && textOf(messages[0]?.content ?? '').includes('You never write the program for the learner'),
     "the learner's goal": last.includes(`<learner>\nThis is what I want to build: ${MOCK_GOAL}.`),
     "the learner's files, with line numbers": last.includes('<files>') && last.includes('   1|// A tiny to-do list'),
     'the key that was entered': call?.authorization === 'Bearer test-key',

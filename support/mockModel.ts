@@ -1,11 +1,15 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { ContentPart } from '../src/instructor/model';
 
 export interface MockCall {
   model: string | undefined;
   stream: boolean;
   authorization: string | undefined;
-  messages: { role: string; content: string }[];
+  /** What was sent: words, or words with pictures among them. */
+  messages: { role: string; content: string | ContentPart[] }[];
+  /** How many pictures came with the messages. */
+  pictures: number;
   /** Whether the request asked for the model not to think first, the way some services allow. */
   noThinking: boolean;
 }
@@ -28,6 +32,12 @@ export interface MockOptions {
   unstreamed?: boolean;
   /** Say nothing when asked which models there are. */
   noModels?: boolean;
+  /** Refuse any request that carries a picture, the way a model that cannot see does. */
+  refusePictures?: boolean;
+  /** Private thinking to send before each reply, the way a model that thinks first does. */
+  thinking?: string;
+  /** Send that thinking inside the text itself, between think tags, as some services do. */
+  thinkingInline?: boolean;
 }
 
 /**
@@ -59,14 +69,23 @@ export async function startMockModel(reply: (call: MockCall, index: number) => s
       messages?: MockCall['messages'];
       chat_template_kwargs?: { enable_thinking?: boolean };
     };
+    const messages = parsed.messages ?? [];
+    const pictures = messages.reduce((count, message) =>
+      count + (Array.isArray(message.content) ? message.content.filter((part) => part.type === 'image_url').length : 0), 0);
     const call: MockCall = {
       model: parsed.model,
       stream: parsed.stream === true,
       authorization: request.headers.authorization,
-      messages: parsed.messages ?? [],
+      messages,
+      pictures,
       noThinking: parsed.chat_template_kwargs?.enable_thinking === false,
     };
     calls.push(call);
+    if (pictures > 0 && options.refusePictures) {
+      response.writeHead(400, { 'Content-Type': 'application/json' });
+      response.end('{"error":{"message":"this model does not support image input"}}');
+      return;
+    }
     if (options.status !== undefined && options.status >= 400) {
       response.writeHead(options.status, { 'Content-Type': 'application/json' });
       response.end('{"error":{"message":"The service is not happy."}}');
@@ -80,13 +99,27 @@ export async function startMockModel(reply: (call: MockCall, index: number) => s
     const content = reply(call, calls.length - 1);
     if (!call.stream || options.unstreamed) {
       response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content } }] }));
+      response.end(JSON.stringify({
+        choices: [{
+          message: {
+            role: 'assistant',
+            content: options.thinkingInline ? `<think>${options.thinking ?? ''}</think>${content}` : content,
+            ...(options.thinking && !options.thinkingInline ? { reasoning_content: options.thinking } : {}),
+          },
+        }],
+      }));
       return;
     }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
     response.write(': connected\n\n'); // a comment line, which real services send and a reader must ignore
     const wait = options.pace?.(calls.length - 1) ?? 1;
-    for (const piece of pieces(content)) {
+    if (options.thinking && !options.thinkingInline) {
+      for (const piece of pieces(options.thinking)) {
+        response.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: piece } }] })}\n\n`);
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+    }
+    for (const piece of pieces(options.thinkingInline ? `<think>${options.thinking ?? ''}</think>${content}` : content)) {
       response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: piece } }] })}\n\n`);
       await new Promise((resolve) => setTimeout(resolve, wait));
     }

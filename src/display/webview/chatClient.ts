@@ -27,6 +27,15 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
   const statusLine = must(document.getElementById('status'));
   const statusText = must(document.getElementById('status-text'));
   const input = must(document.getElementById('input')) as HTMLTextAreaElement;
+  const attachment = must(document.getElementById('attachment'));
+  const attachmentPicture = must(document.getElementById('attachment-picture')) as HTMLImageElement;
+  const pictureFile = must(document.getElementById('picture-file')) as HTMLInputElement;
+
+  /** A picture waiting to be sent with the next words, as its own address. */
+  let pendingPicture: string | undefined;
+
+  /** The longest side a sent picture is left with: enough to be read, small enough to send quickly. */
+  const PICTURE_SIDE = 1280;
 
   /** The page is rendered by the extension, so a missing element means its two halves have got out of step. */
   function must<T>(element: T | null): T {
@@ -87,14 +96,56 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
     }
   }
 
-  function send(): void {
-    const text = input.value.trim();
-    if (!text) {
+  /**
+   * Keeps a picture to be sent with the next words. It is made smaller and turned into a
+   * JPEG here, in the page, so that only what will be sent ever leaves it.
+   */
+  function attach(file: File | null | undefined): void {
+    if (!file || !file.type.startsWith('image/')) {
       return;
     }
-    post({ type: 'send', text });
+    const reader = new FileReader();
+    reader.onload = () => {
+      const image = new Image();
+      image.onload = () => {
+        const scale = Math.min(1, PICTURE_SIDE / Math.max(image.width, image.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        const context = canvas.getContext('2d');
+        if (!context) {
+          return;
+        }
+        // White shows through where a transparent picture is made into a JPEG.
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        pendingPicture = canvas.toDataURL('image/jpeg', 0.9);
+        attachmentPicture.src = pendingPicture;
+        attachment.hidden = false;
+      };
+      image.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function detach(): void {
+    pendingPicture = undefined;
+    attachmentPicture.removeAttribute('src');
+    attachment.hidden = true;
+    pictureFile.value = '';
+  }
+
+  function send(): void {
+    const text = input.value.trim();
+    const picture = pendingPicture;
+    if (!text && !picture) {
+      return;
+    }
+    post({ type: 'send', text: text || 'Look at this picture.', picture });
     input.value = '';
     input.style.height = '';
+    detach();
   }
 
   document.addEventListener('click', (event) => {
@@ -106,6 +157,10 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
     const action = button.dataset.action;
     if (action === 'send') {
       send();
+    } else if (action === 'pick') {
+      pictureFile.click();
+    } else if (action === 'detach') {
+      detach();
     } else if (action === 'open') {
       post({ type: 'open', file: button.dataset.file, line: button.dataset.line ? Number(button.dataset.line) : undefined });
     } else if (action === 'focus') {
@@ -125,6 +180,20 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
     input.style.height = 'auto';
     input.style.height = `${Math.min(input.scrollHeight, 150)}px`;
   });
+  // A picture pasted or dropped onto the box is kept to be sent; anything else is typed as usual.
+  input.addEventListener('paste', (event) => {
+    const picture = Array.from(event.clipboardData?.items ?? []).find((item) => item.type.startsWith('image/'));
+    if (picture) {
+      event.preventDefault();
+      attach(picture.getAsFile());
+    }
+  });
+  input.addEventListener('dragover', (event) => event.preventDefault());
+  input.addEventListener('drop', (event) => {
+    event.preventDefault();
+    attach(event.dataTransfer?.files?.[0]);
+  });
+  pictureFile.addEventListener('change', () => attach(pictureFile.files?.[0]));
 
   window.addEventListener('message', (event) => {
     const message = event.data as Incoming;

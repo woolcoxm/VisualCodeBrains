@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chooseFiles, diffLines, isShareable, MAX_FILE_LINES, renderChanges, renderSnapshot, renderTerminal } from '../src/instructor/context';
 import type { CandidateFile } from '../src/instructor/context';
-import { INSTRUCTOR_PROMPT, learnerMessage } from '../src/instructor/prompt';
+import { textOf } from '../src/instructor/model';
+import { INSTRUCTOR_PROMPT, learnerContent, learnerMessage } from '../src/instructor/prompt';
 
 const file = (path: string, text = 'line\n', flags: Partial<CandidateFile> = {}): CandidateFile =>
   ({ path, text, open: false, changed: false, ...flags });
@@ -142,4 +143,35 @@ test('the instructor is told to teach someone who is new, in small explained ste
   // The shape of something new is shown as it should be typed, and layout is taught.
   assert.match(INSTRUCTOR_PROMPT, /never squeezed onto one line/);
   assert.match(INSTRUCTOR_PROMPT, /how far to indent what sits inside something else/);
+});
+
+test('the instructor is told to look at a picture before it answers, and to trust what it sees over its reading of the code', () => {
+  assert.match(INSTRUCTOR_PROMPT, /look at it before you answer/);
+  assert.match(INSTRUCTOR_PROMPT, /It shows what the learner sees, which the code alone cannot/);
+  assert.match(INSTRUCTOR_PROMPT, /taken the moment the page opens, with nothing typed or clicked into it/);
+  assert.match(INSTRUCTOR_PROMPT, /A fault you can see is never "harmless"/);
+  assert.match(INSTRUCTOR_PROMPT, /do not praise it/);
+});
+
+test('a picture is named in the words it goes with, and goes after them', () => {
+  const base = { text: 'Look.', snapshot: { files: [], omitted: [], terminal: [], changes: [] }, onScreen: [] };
+  const page = { mime: 'image/png' as const, base64: 'cGFnZQ==', name: 'site/index.html' };
+  const sent = { mime: 'image/jpeg' as const, base64: 'cw==' };
+  // With no picture, the message is words alone, as it always was.
+  assert.equal(typeof learnerContent(base), 'string');
+  assert.doesNotMatch(textOf(learnerContent(base)), /picture/);
+
+  assert.deepEqual(learnerContent({ ...base, page }), [
+    { type: 'text', text: learnerMessage({ ...base, page }) },
+    { type: 'image_url', image_url: { url: 'data:image/png;base64,cGFnZQ==' } },
+  ]);
+  const text = textOf(learnerContent({ ...base, page }));
+  assert.match(text, /<hints_on_screen>[\s\S]*<picture of their page>\nThe attached picture is the learner's page, site\/index\.html, as a browser shows it the moment it opens\.\n<\/picture of their page>\n\n<files>/);
+
+  assert.deepEqual(learnerContent({ ...base, page, sent }), [
+    { type: 'text', text: learnerMessage({ ...base, page, sent }) },
+    { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,cw==' } },
+    { type: 'image_url', image_url: { url: 'data:image/png;base64,cGFnZQ==' } },
+  ]);
+  assert.match(learnerMessage({ ...base, sent }), /<picture from the learner>\nThe attached picture came with the learner's words\.[\s\S]*<\/picture from the learner>/);
 });

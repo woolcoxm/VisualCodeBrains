@@ -3,11 +3,14 @@ import { Brain } from './brain';
 import { ChatView } from './display/chat/chatView';
 import type { ChatAction } from './display/chat/chatView';
 import { hintIdFrom } from './display/noteContext';
+import type { Snapshot } from './instructor/context';
 import { askModel, ModelError } from './instructor/model';
 import { sampleLesson } from './instructor/sampleLesson';
 import { ModelConfig } from './instructor/settings';
-import { Teacher } from './instructor/teacher';
+import { sentPicture, Teacher } from './instructor/teacher';
 import type { LessonState } from './instructor/teacher';
+import { choosePage, findBrowser, PageLook, stampOf } from './instructor/vision';
+import type { ShownPicture } from './instructor/vision';
 import { WorkspaceReader } from './instructor/workspace';
 
 /** Everything the running extension is made of. */
@@ -23,6 +26,19 @@ const LOOK_AFTER_EDIT_MS = 4000;
 const LESSON_STATE = 'brain.lesson';
 /** The most of a command's output that is kept. */
 const MAX_OUTPUT_CHARS = 4_000;
+/** What the panel sends with a picture that the learner sent without words. */
+const ONLY_A_PICTURE = 'Look at this picture.';
+
+/** The folder a page is in, and its path from there, when the project has more than one folder open. */
+function placeOf(page: string): { folder: string; file: string } | undefined {
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  if (folders.length < 2) {
+    return folders[0] ? { folder: folders[0].uri.fsPath, file: page } : undefined;
+  }
+  const [name, ...rest] = page.split('/');
+  const home = folders.find((folder) => folder.name === name);
+  return home && rest.length ? { folder: home.uri.fsPath, file: rest.join('/') } : undefined;
+}
 
 export function activate(context: vscode.ExtensionContext): Instructor {
   const chat = new ChatView();
@@ -30,10 +46,64 @@ export function activate(context: vscode.ExtensionContext): Instructor {
   const work = new WorkspaceReader();
   const config = new ModelConfig(context.secrets);
 
-  // The instructor itself. It is given three ways out, and none of them can write:
-  // asking the model, reading the work, and pinning hints.
+  // The instructor's eyes: the learner's page, opened in a browser on this computer and
+  // photographed. Only the page is ever opened, and a problem is said once, not on every look.
+  const pageLook = new PageLook();
+  const said = new Set<string>();
+  const complain = (about: string, text: string): void => {
+    if (!said.has(about)) {
+      said.add(about);
+      chat.note(text);
+    }
+  };
+  const look = async (snapshot: Snapshot, signal: AbortSignal): Promise<ShownPicture | undefined> => {
+    const settings = vscode.workspace.getConfiguration();
+    if (!settings.get<boolean>('brain.vision', true)) {
+      return undefined;
+    }
+    const address = settings.get<string>('brain.pageAddress', '').trim();
+    const open = snapshot.files.find((file) => file.open)?.path;
+    const page = choosePage([...snapshot.files.map((file) => file.path), ...snapshot.omitted], open);
+    if (!address && !page) {
+      return undefined; // nothing has been made yet that a browser could show
+    }
+    const browser = findBrowser(settings.get<string>('brain.browserPath', ''));
+    if (!browser) {
+      complain('browser', 'Brain found no browser to open your page with, so the instructor goes by your code alone. Edge or Chrome is needed, or the setting `brain.browserPath` pointing at one.');
+      return undefined;
+    }
+    if (address) {
+      // A page that is not being served would come out as the browser's own error page.
+      const reachable = await fetch(address, { signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]) })
+        .then((response) => response.ok, () => false);
+      if (!reachable) {
+        complain('address', `Brain could not open ${address}, so the instructor goes by your code alone. Is the server that shows your page running?`);
+        return undefined;
+      }
+    }
+    const place = address ? undefined : placeOf(page as string);
+    if (!address && !place) {
+      return undefined;
+    }
+    try {
+      return await pageLook.take(
+        { folder: place?.folder ?? '', page: place?.file, address: address || undefined, browser, stamp: stampOf(snapshot) },
+        signal,
+      );
+    } catch (error) {
+      if (signal.aborted) {
+        return undefined;
+      }
+      const reason = error instanceof Error ? error.message : String(error);
+      complain('picture', `Brain could not take a picture of your page this time, so the instructor goes by your code alone. (${reason})`);
+      return undefined;
+    }
+  };
+
+  // The instructor itself. It is given ways out, and none of them can write: asking the
+  // model, reading the work, photographing the page, and pinning hints.
   const teacher = new Teacher({
-    ask: async (messages, onText, signal) => {
+    ask: async (messages, onText, signal, onThinking) => {
       const settings = await config.read();
       if (!settings.apiUrl || !settings.model) {
         throw new ModelError(
@@ -42,9 +112,10 @@ export function activate(context: vscode.ExtensionContext): Instructor {
           'Choose the model: the link is at the top of the Brain panel, or run "Brain: Choose the model".',
         );
       }
-      return askModel(settings, messages, onText, signal);
+      return askModel(settings, messages, onText, signal, onThinking);
     },
     snapshot: () => work.snapshot(),
+    look,
     pin: (hints) => brain.pin({ title: 'Lesson', hints }),
     onScreen: () => brain.onScreen(),
     chat,
@@ -110,13 +181,21 @@ export function activate(context: vscode.ExtensionContext): Instructor {
   const endLesson = (): void => {
     teacher.end();
     brain.clear();
+    pageLook.reset();
   };
 
   chat.onAction = (action: ChatAction): void => {
     switch (action.type) {
-      case 'send':
-        void teacher.say(action.text);
+      case 'send': {
+        const picture = action.picture === undefined ? undefined : sentPicture(action.picture);
+        if (action.picture !== undefined && !picture) {
+          chat.note('That picture could not be sent: it is too large, or it is not a picture.');
+        }
+        // The panel's own words for a picture sent alone must not become a question when the picture is lost.
+        const words = picture || action.text !== ONLY_A_PICTURE ? action.text : '';
+        void teacher.say(words, picture);
         break;
+      }
       case 'check':
         void teacher.check();
         break;

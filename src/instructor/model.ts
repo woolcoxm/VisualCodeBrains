@@ -1,6 +1,40 @@
+/**
+ * One part of what is said to the model: words, or a picture. A picture goes inside the
+ * message, as a data address, which is the form every service that takes pictures accepts.
+ */
+export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
-  content: string;
+  /** Words alone, or words with pictures among them. */
+  content: string | ContentPart[];
+}
+
+/** A picture as it is shown to the model: the bytes of a PNG or a JPEG, written as base64. */
+export interface Picture {
+  mime: 'image/png' | 'image/jpeg';
+  base64: string;
+}
+
+/** The part of a message that carries a picture. */
+export function picturePart(picture: Picture): ContentPart {
+  return { type: 'image_url', image_url: { url: `data:${picture.mime};base64,${picture.base64}` } };
+}
+
+/** The words of a message, whatever else it carries. */
+export function textOf(content: string | ContentPart[]): string {
+  return typeof content === 'string'
+    ? content
+    : content.filter((part) => part.type === 'text').map((part) => (part as { text: string }).text).join('\n');
+}
+
+/**
+ * Whether a model refused a request because of its pictures. Services that cannot see say
+ * so in their refusal, each in its own words, and always with a word about images.
+ */
+export function refusesPictures(error: unknown): boolean {
+  return error instanceof ModelError && error.status !== undefined && error.status < 500 &&
+    /image|vision|multimodal|mmproj|picture|media/i.test(error.message);
 }
 
 export interface ModelSettings {
@@ -76,16 +110,24 @@ export async function listModels(settings: ModelSettings, signal: AbortSignal): 
   return { models: [...new Set(names.filter((name): name is string => typeof name === 'string'))].sort((a, b) => a.localeCompare(b)) };
 }
 
+/** Told the model's private thinking so far, whenever more of it arrives. */
+export type OnThinking = (text: string) => void;
+
 /**
  * Asks the model and hands its reply back a piece at a time as it arrives. Returns the
  * whole reply. This speaks the request format that OpenAI, DeepSeek, Z.ai, OpenRouter and
  * Ollama all accept, so the same code serves each of them.
+ *
+ * A model that thinks before it answers can take half a minute doing so. `onThinking` is
+ * told that thinking as it comes, so that the wait can be shown for what it is: the model
+ * working, not the connection hanging.
  */
 export async function askModel(
   settings: ModelSettings,
   messages: ChatMessage[],
   onText: (piece: string) => void,
   signal: AbortSignal,
+  onThinking?: OnThinking,
 ): Promise<string> {
   let response: Response;
   try {
@@ -118,11 +160,18 @@ export async function askModel(
   }
   const type = response.headers.get('content-type') ?? '';
   if (type.includes('text/event-stream') && response.body) {
-    return streamReply(response, onText, signal);
+    return streamReply(response, onText, signal, onThinking);
   }
   // A service that answered in one piece.
-  const whole = await response.json().catch(() => undefined) as { choices?: { message?: { content?: unknown } }[] } | undefined;
-  const text = whole?.choices?.[0]?.message?.content;
+  const whole = await response.json().catch(() => undefined) as {
+    choices?: { message?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown; thinking?: unknown } }[];
+  } | undefined;
+  const message = whole?.choices?.[0]?.message;
+  const thought = thinkingOf(message);
+  if (thought) {
+    onThinking?.(thought);
+  }
+  const text = message?.content;
   const reply = typeof text === 'string' ? text : '';
   if (reply) {
     onText(reply);
@@ -130,7 +179,62 @@ export async function askModel(
   return reply;
 }
 
-async function streamReply(response: Response, onText: (piece: string) => void, signal: AbortSignal): Promise<string> {
+/** The thinking a service sends beside its answer, under whichever of the usual names it uses. */
+function thinkingOf(piece: unknown): string {
+  if (!piece || typeof piece !== 'object') {
+    return '';
+  }
+  const fields = piece as Record<string, unknown>;
+  for (const name of ['reasoning_content', 'reasoning', 'thinking']) {
+    if (typeof fields[name] === 'string') {
+      return fields[name] as string;
+    }
+  }
+  return '';
+}
+
+/**
+ * Takes a piece of the reply apart when a service puts the thinking inside the text
+ * itself, between `<think>` and `</think>`. `inside` remembers, from one piece to the
+ * next, whether the text is within the thinking, and the end of a piece that might be the
+ * start of a tag: a tag can be cut in two by the piece boundary.
+ */
+function separate(piece: string, inside: { thinking: boolean; held: string }): { thinking: string; content: string } {
+  let thinking = '';
+  let content = '';
+  let rest = inside.held + piece;
+  inside.held = '';
+  const add = (text: string): void => {
+    if (inside.thinking) {
+      thinking += text;
+    } else {
+      content += text;
+    }
+  };
+  for (;;) {
+    const tag = inside.thinking ? '</think>' : '<think>';
+    const at = rest.indexOf(tag);
+    if (at >= 0) {
+      add(rest.slice(0, at));
+      rest = rest.slice(at + tag.length);
+      inside.thinking = !inside.thinking;
+      continue;
+    }
+    // No whole tag is left: the end of the piece is held back if it could be the start of one.
+    let keep = 0;
+    for (let length = Math.min(tag.length - 1, rest.length); length > 0; length--) {
+      if (rest.endsWith(tag.slice(0, length))) {
+        keep = length;
+        break;
+      }
+    }
+    add(rest.slice(0, rest.length - keep));
+    inside.held = rest.slice(rest.length - keep);
+    return { thinking, content };
+  }
+}
+
+async function streamReply(response: Response, onText: (piece: string) => void, signal: AbortSignal, onThinking?: OnThinking): Promise<string> {
   const body = response.body;
   if (!body) {
     return '';
@@ -138,7 +242,9 @@ async function streamReply(response: Response, onText: (piece: string) => void, 
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let whole = '';
+  let thought = '';
   let pending = '';
+  const inside = { thinking: false, held: '' };
   // Returns false once the service has said it is finished.
   const handle = (data: string): boolean => {
     if (data.trim() === '[DONE]') {
@@ -146,13 +252,20 @@ async function streamReply(response: Response, onText: (piece: string) => void, 
     }
     let delta: unknown;
     try {
-      delta = (JSON.parse(data) as { choices?: { delta?: { content?: unknown } }[] }).choices?.[0]?.delta?.content;
+      delta = (JSON.parse(data) as { choices?: { delta?: unknown }[] }).choices?.[0]?.delta;
     } catch {
       return true; // a line that is not JSON carries nothing to show
     }
-    if (typeof delta === 'string' && delta) {
-      whole += delta;
-      onText(delta);
+    const text = (delta as { content?: unknown } | undefined)?.content;
+    const parts = separate(typeof text === 'string' ? text : '', inside);
+    const thinking = thinkingOf(delta) || parts.thinking;
+    if (thinking) {
+      thought += thinking;
+      onThinking?.(thought);
+    }
+    if (parts.content) {
+      whole += parts.content;
+      onText(parts.content);
     }
     return true;
   };
@@ -179,6 +292,18 @@ async function streamReply(response: Response, onText: (piece: string) => void, 
     const last = dataLines(pending);
     if (last) {
       handle(last);
+    }
+    // What was held back at the very end was no tag, since nothing came after it.
+    if (inside.held) {
+      const kept = separate('', inside);
+      if (kept.content) {
+        whole += kept.content;
+        onText(kept.content);
+      }
+      if (kept.thinking) {
+        thought += kept.thinking;
+        onThinking?.(thought);
+      }
     }
   } catch (error) {
     if (signal.aborted || isAbort(error)) {

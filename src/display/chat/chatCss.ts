@@ -137,6 +137,26 @@ pre.code-block code { background: none; padding: 0; font-size: inherit; }
 .bubble h4:first-child { margin-top: 0; }
 .thinking { color: var(--vscode-descriptionForeground, #9d9d9d); font-style: italic; }
 
+/* The model's private thinking: live while it goes on, with only its latest lines in view; folded away afterwards. */
+.thought { font-size: 11px; color: var(--vscode-descriptionForeground, #9d9d9d); }
+.thought summary { cursor: pointer; font-style: italic; }
+.thought summary:hover { color: var(--vscode-foreground, #cccccc); }
+.thought .quiet { margin-left: 6px; }
+.thought-head { font-style: italic; }
+.thought-text {
+  margin-top: 4px;
+  padding: 5px 9px;
+  border-left: 2px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 132px;
+  overflow: hidden;
+}
+.thought.live .thought-text { display: flex; flex-direction: column-reverse; }
+.thought[open] .thought-text { max-height: 360px; overflow-y: auto; }
+
 ${kindColours}
 .card {
   border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
@@ -215,4 +235,32 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, #989898
   color: var(--vscode-button-foreground, #ffffff);
 }
 .send:hover:not(:disabled) { background: var(--vscode-button-hoverBackground, #1177bb); }
+
+/* A picture the learner is about to send, and the way to choose one. */
+.clip {
+  flex: none;
+  align-self: flex-end;
+  width: 30px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  color: var(--vscode-input-foreground, #cccccc);
+  opacity: 0.8;
+}
+.clip:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.25)); }
+.attachment { display: flex; align-items: center; gap: 10px; }
+.attachment img {
+  max-height: 110px;
+  max-width: 65%;
+  border-radius: 4px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+}
+.msg.learner .picture {
+  display: block;
+  max-width: 100%;
+  max-height: 260px;
+  margin-top: 6px;
+  border-radius: 4px;
+}
+.msg.learner.action .picture { margin-top: 0; }
 `;

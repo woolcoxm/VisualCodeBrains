@@ -19,6 +19,12 @@ export interface HintCard {
 /** How a reply from the instructor ended. */
 export type ReplyState = 'done' | 'stopped' | 'failed';
 
+/** The model's private thinking before a reply, and how long it went on. */
+export interface Thinking {
+  text: string;
+  ms: number;
+}
+
 export interface TurnResult {
   /** The explanation, as Markdown. */
   text: string;
@@ -26,14 +32,16 @@ export interface TurnResult {
   state: ReplyState;
   /** What went wrong, for the learner to read, when the reply failed. */
   error?: string;
+  /** The model's private thinking before the reply, when it sent any. */
+  thought?: Thinking;
 }
 
 export type ChatItem =
   | { id: string; kind: 'note'; text: string }
-  /** Something the learner typed, or a button they pressed. */
-  | { id: string; kind: 'learner'; text: string; action: boolean }
-  /** A reply from the instructor. `streaming` while it is still arriving. */
-  | { id: string; kind: 'teacher'; text: string; hints: HintCard[]; state: ReplyState | 'streaming'; error?: string };
+  /** Something the learner typed, or a button they pressed. `picture` is a picture they sent with it, as its own data address. */
+  | { id: string; kind: 'learner'; text: string; action: boolean; picture?: string }
+  /** A reply from the instructor. `streaming` while it is still arriving; `thought` is the model's private thinking so far, while it sends any. */
+  | { id: string; kind: 'teacher'; text: string; hints: HintCard[]; state: ReplyState | 'streaming'; error?: string; thought?: Thinking };
 
 /** What the instructor needs from the conversation window. */
 export interface ChatPort {
@@ -44,9 +52,12 @@ export interface ChatPort {
   /** Puts a saved conversation back on screen. */
   show(goal: string, history: readonly { role: string; content: string }[]): void;
   note(text: string): void;
-  learner(text: string, action?: boolean): void;
+  /** What the learner said, with a picture they sent with it, if they did. */
+  learner(text: string, action?: boolean, picture?: string): void;
   /** Starts a reply and returns its id. */
   begin(): string;
+  /** Shows the model's private thinking while the reply is still being thought. */
+  think(id: string, thought: Thinking): void;
   /** Replaces the text of a reply while it is arriving. */
   stream(id: string, markdown: string): void;
   end(id: string, result: TurnResult): void;

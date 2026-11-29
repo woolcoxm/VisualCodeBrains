@@ -2,7 +2,7 @@
   "name": "brain",
   "displayName": "Brain",
   "description": "A coding instructor that guides you through building a project and pins hints to your code, without ever writing it for you.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "woolc",
   "license": "MIT",
   "repository": {
@@ -150,7 +150,25 @@
           "type": "boolean",
           "scope": "application",
           "default": true,
-          "description": "Let the model think in private before answering. Replies take longer but can be better. Switch it off for a model that thinks for a long time: quicker replies, though a few services do not understand the request to stop."
+          "description": "Let the model think before answering. Replies take longer but can be much better: without it, one model blamed a bug that did not exist. The thinking is shown live in the panel while it goes on. Switch it off for a quicker, shallower reply, though a few services do not understand the request to stop."
+        },
+        "brain.vision": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "markdownDescription": "Show the instructor a picture of your page, so that it can see what you see: colors, where things sit, whether something shows at all. When your project has a web page, or `#brain.pageAddress#` is set, Brain opens it in a browser on this computer, with no window, and takes a picture each time it looks at your work and the page has changed. Only your own page is opened. Needs a model that takes pictures: if yours cannot, Brain says so and goes by the code alone. A picture you paste into the chat is sent whatever this is set to."
+        },
+        "brain.pageAddress": {
+          "type": "string",
+          "scope": "application",
+          "default": "",
+          "markdownDescription": "Where your page is shown when it runs on a server of its own, such as `http://localhost:3000`. Leave it empty for Brain to open the HTML file in your project itself."
+        },
+        "brain.browserPath": {
+          "type": "string",
+          "scope": "application",
+          "default": "",
+          "description": "The program that opens your page for its picture, such as the full path to msedge.exe or chrome. Leave it empty for Brain to find Edge or Chrome by itself."
         }
       }
     }

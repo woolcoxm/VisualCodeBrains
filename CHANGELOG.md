@@ -5,6 +5,48 @@ and version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-29
+
+The instructor can see.
+
+### Added
+
+- A picture of the learner's page goes to the instructor with each look at the work, when
+  the project has a web page and the page has changed since the last picture. Brain opens
+  the page in a browser on the computer, with no window and in a profile of its own that is
+  thrown away, and takes the picture itself: no package is installed, only Edge or Chrome
+  is needed. Nothing outside the project's own page is ever captured. Shown the finished
+  game of the 0.2.0 lesson, which has a red background that the instructor had called
+  harmless, it now says so at once and asks the question that leads to the cause.
+- A picture can be pasted into the chat, dropped on it, or chosen with the paperclip, and
+  goes to the instructor with the learner's words. It is made smaller and turned into a
+  JPEG inside the panel, so that only what will be sent ever leaves it.
+- The model's private thinking is shown live in the panel while it goes on, and folded into
+  a line saying how long it took once the answer begins. A model that thinks first can take
+  half a minute, and that was a silent wait.
+- The instructor is told to look at a picture before answering, to trust what it sees over
+  its reading of the code, and never to call a visible fault harmless.
+- Settings: `brain.vision` to switch the page pictures off, `brain.pageAddress` for a page
+  that runs on its own server, and `brain.browserPath` for a browser Brain does not find.
+- `BRAIN_TRY_CHECK=1` with `npm run try` asks a real model to check a folder's work, with a
+  picture of its page, from the terminal.
+- The check inside a real VS Code window has a step that photographs a page and confirms
+  the picture reached the model.
+
+### Changed
+
+- A hint that points at the same words twice, when those words are on exactly two lines, is
+  pinned to both lines in order. Before, it waited for a line number, which a model rarely
+  gives when it compares two lines that look alike.
+- A model that cannot take pictures is known by its refusal: the same question is asked
+  again at once without the picture, the learner is told once, and no more pictures are sent
+  for the rest of the lesson.
+
+### Fixed
+
+- Pressing Stop while the page is being photographed now ends the turn cleanly. Before, the
+  reply could be left waiting for a picture that no longer mattered.
+
 ## [0.2.0] - 2026-11-29
 
 The first public version. Before it there were a few private builds made the day before,
@@ -43,5 +85,6 @@ numbered 0.1.x, which started as a skeleton that showed five hand-written hints.
 - A build that runs on every push, and a GitHub release with the installable package in it
   whenever a version is tagged.
 
-[Unreleased]: https://github.com/woolcoxm/VisualCodeBrains/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/woolcoxm/VisualCodeBrains/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/woolcoxm/VisualCodeBrains/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/woolcoxm/VisualCodeBrains/releases/tag/v0.2.0

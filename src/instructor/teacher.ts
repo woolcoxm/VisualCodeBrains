@@ -1,13 +1,14 @@
-import type { ChatPort, HintCard } from '../contract/chat';
+import type { ChatPort, HintCard, Thinking } from '../contract/chat';
 import type { ResolvedLesson } from '../contract/resolve';
 import type { HintSpec, ResolvedHint } from '../contract/types';
 import type { Snapshot } from './context';
-import { ModelError, type ChatMessage } from './model';
-import { INSTRUCTOR_PROMPT, learnerMessage } from './prompt';
+import { ModelError, refusesPictures, textOf, type ChatMessage, type OnThinking, type Picture } from './model';
+import { INSTRUCTOR_PROMPT, learnerContent } from './prompt';
 import type { PinSummary } from './prompt';
 import { parseReply, visibleText } from './protocol';
+import type { ShownPicture } from './vision';
 
-export type AskModel = (messages: ChatMessage[], onText: (piece: string) => void, signal: AbortSignal) => Promise<string>;
+export type AskModel = (messages: ChatMessage[], onText: (piece: string) => void, signal: AbortSignal, onThinking?: OnThinking) => Promise<string>;
 
 /** What the instructor needs from the editor to work. */
 export interface TeacherPorts {
@@ -18,6 +19,11 @@ export interface TeacherPorts {
   pin: (hints: HintSpec[]) => Promise<ResolvedLesson>;
   /** Where the hints on screen are now, after the learner may have moved code around. */
   onScreen: () => PinSummary[];
+  /**
+   * A picture of the learner's page as it looks right now: nothing when there is no page to
+   * open, or when it has not changed since the last picture.
+   */
+  look?: (snapshot: Snapshot, signal: AbortSignal) => Promise<ShownPicture | undefined>;
   chat: ChatPort;
 }
 
@@ -30,8 +36,8 @@ export interface LessonState {
   hintsSoFar: number;
 }
 
-/** One request for a reply. `remember` is what later turns are told the learner said, when that is shorter than `text`. */
-type Turn = { kind: 'say' | 'review'; text: string; remember?: string };
+/** One request for a reply. `remember` is what later turns are told the learner said, when that is shorter than `text`. `picture` is a picture the learner sent with their words. */
+type Turn = { kind: 'say' | 'review'; text: string; remember?: string; picture?: Picture };
 
 /** The most messages kept from earlier turns. */
 const HISTORY_MESSAGES = 20;
@@ -39,9 +45,10 @@ const MESSAGE_CHARS = 4_000;
 
 const NEXT_STEP = 'I have finished this step. What is the next one?';
 const BIGGER_HINT = 'I am stuck on this step. Give me a more specific hint, but still do not write the code for me.';
-const CHECK = 'The learner asks you to check their work. Look at the files and at anything under <terminal>. Say what is right so far, then give the next step or the next question.';
-const FIRST_LOOK = 'The learner has not said what they want to build, and has asked you to check their work. Look at <files>. Say in one or two sentences what the code does as it stands and anything that stands out, without writing code. Then ask what they want to build or change.';
+const CHECK = 'The learner asks you to check their work. Look at the files, at anything under <terminal>, and at any picture. Say what is right so far, then give the next step or the next question.';
+export const FIRST_LOOK = 'The learner has not said what they want to build, and has asked you to check their work. Look at <files> and at any picture. Say in one or two sentences what the code does as it stands and anything that stands out, without writing code. Then ask what they want to build or change.';
 const SAY_THE_GOAL_FIRST = 'Tell me first what you want to build: type it in the box below and press Enter. I will then guide you step by step.';
+const CANNOT_SEE = 'This model does not take pictures, so the instructor goes by your code alone. When something on the page looks wrong to you, tell it what you see.';
 
 /**
  * The instructor. It runs a lesson: takes what the learner wants to build, asks the model
@@ -64,6 +71,8 @@ export class Teacher {
   private running: { generation: number; controller: AbortController } | undefined;
   private queued: Turn[] = [];
   private generation = 0;
+  /** False once the model has shown that it cannot take pictures. */
+  private showsPictures = true;
 
   constructor(private readonly ports: TeacherPorts) {}
 
@@ -77,6 +86,11 @@ export class Teacher {
     return this.goal !== '';
   }
 
+  /** Whether pictures are being shown to the model: so far as it has shown, it can take them. */
+  get showsPicturesToModel(): boolean {
+    return this.showsPictures;
+  }
+
   /** Whether a reply is being waited for. */
   get thinking(): boolean {
     return this.running !== undefined;
@@ -87,8 +101,8 @@ export class Teacher {
     return this.turns;
   }
 
-  /** Starts a lesson from what the learner wants to build, and asks for the first step. */
-  start(goal: string): Promise<void> {
+  /** Starts a lesson from what the learner wants to build, and asks for the first step. `picture` is one they sent with it. */
+  start(goal: string, picture?: Picture): Promise<void> {
     const words = goal.trim();
     if (!words) {
       return Promise.resolve();
@@ -96,35 +110,40 @@ export class Teacher {
     this.freshStart();
     this.goal = words;
     this.ports.chat.reset(words);
+    if (picture) {
+      this.ports.chat.learner(words, false, dataAddress(picture));
+    }
     this.changed();
     return this.run({
       kind: 'say',
       text: `This is what I want to build: ${words}. Tell me roughly how many steps it will take, then give me the first one.`,
       remember: `This is what I want to build: ${words}.`,
+      picture,
     });
   }
 
-  /** Something the learner typed. With no lesson yet, it becomes the goal. */
-  say(text: string): Promise<void> {
+  /** Something the learner typed, with a picture they sent with it. With no lesson yet, it becomes the goal. */
+  say(text: string, picture?: Picture): Promise<void> {
     const words = text.trim();
     if (!words) {
       return Promise.resolve();
     }
     if (!this.started) {
-      return this.start(words);
+      return this.start(words, picture);
     }
-    this.ports.chat.learner(words);
+    this.ports.chat.learner(words, false, picture ? dataAddress(picture) : undefined);
     if (!this.goal) {
       // The lesson began with a look; this is the goal.
       this.goal = words;
       this.ports.chat.setGoal(words);
       return this.run({
         kind: 'say',
-        text: `This is what I want to build: ${words}. Tell me roughly how many steps it will take, then give me the next step.`,
+        text: `This is what I want to build: ${words}. Tell me roughly how many steps it will take, then give the next step.`,
         remember: `This is what I want to build: ${words}.`,
+        picture,
       });
     }
-    return this.run({ kind: 'say', text: words });
+    return this.run({ kind: 'say', text: words, picture });
   }
 
   nextStep(): Promise<void> {
@@ -176,6 +195,7 @@ export class Teacher {
     this.history = [];
     this.turns = 0;
     this.queued = [];
+    this.showsPictures = true;
     this.ports.chat.reset('');
     this.ports.chat.status('idle', 'Ready. Type what you want to build');
     this.changed();
@@ -195,7 +215,7 @@ export class Teacher {
     this.history = state.history.filter((message) => message && typeof message.content === 'string');
     this.turns = state.turns ?? 0;
     this.hintsSoFar = state.hintsSoFar ?? 0;
-    this.ports.chat.show(this.goal, this.history);
+    this.ports.chat.show(this.goal, this.history.map((message) => ({ role: message.role, content: textOf(message.content) })));
     this.ports.chat.note('This is where the conversation stood. The hints are not on screen any more: choose **Check my work** to get them back.');
     this.ports.chat.status('idle', 'Watching for your edits');
   }
@@ -211,6 +231,8 @@ export class Teacher {
     this.turns = 0;
     this.hintsSoFar = 0;
     this.queued = [];
+    // The model may have been changed since the last lesson, so it is given a chance to see again.
+    this.showsPictures = true;
   }
 
   private askFor(label: string, words: string): Promise<void> {
@@ -236,23 +258,61 @@ export class Teacher {
     const id = this.ports.chat.begin();
     this.ports.chat.status('thinking');
     let raw = '';
+    /** The model's private thinking so far in this turn, and how long it has gone on. */
+    let thought: Thinking | undefined;
 
     try {
       const snapshot = await this.ports.snapshot();
       if (overtaken()) {
         return;
       }
-      const request: ChatMessage[] = [
-        { role: 'system', content: INSTRUCTOR_PROMPT },
-        ...this.history,
-        { role: 'user', content: learnerMessage({ text: input.text, snapshot, onScreen: this.ports.onScreen() }) },
-      ];
-      raw = await this.ports.ask(request, (piece) => {
-        raw += piece;
-        if (!overtaken()) {
-          this.ports.chat.stream(id, visibleText(raw));
+      const seen = { text: input.text, snapshot, onScreen: this.ports.onScreen() };
+      const page = this.showsPictures ? await this.look(snapshot, controller.signal) : undefined;
+      if (overtaken()) {
+        return;
+      }
+      const askOnce = (content: ChatMessage['content']): Promise<string> => {
+        // The learner may have pressed Stop while the page was being looked at.
+        if (controller.signal.aborted) {
+          return Promise.reject(new DOMException('Stopped.', 'AbortError'));
         }
-      }, controller.signal);
+        const request: ChatMessage[] = [
+          { role: 'system', content: INSTRUCTOR_PROMPT },
+          ...this.history,
+          { role: 'user', content },
+        ];
+        raw = '';
+        thought = undefined;
+        let thoughtSince: number | undefined;
+        // The thinking is shown as it comes: half a minute of it is a long time to watch a dot pulse.
+        const onThinking: OnThinking = (text) => {
+          const now = Date.now();
+          thoughtSince ??= now;
+          thought = { text, ms: now - thoughtSince };
+          if (!overtaken()) {
+            this.ports.chat.think(id, thought);
+          }
+        };
+        return this.ports.ask(request, (piece) => {
+          raw += piece;
+          if (!overtaken()) {
+            this.ports.chat.stream(id, visibleText(raw));
+          }
+        }, controller.signal, onThinking);
+      };
+      const withPictures = learnerContent({ ...seen, page, sent: input.picture });
+      try {
+        raw = await askOnce(withPictures);
+      } catch (error) {
+        // A model that cannot see refuses the pictures. It is asked the same thing without
+        // them, and shown no more of them for the rest of the lesson.
+        if (overtaken() || typeof withPictures === 'string' || !refusesPictures(error)) {
+          throw error;
+        }
+        this.showsPictures = false;
+        this.ports.chat.note(CANNOT_SEE);
+        raw = await askOnce(learnerContent(seen));
+      }
       if (overtaken()) {
         return;
       }
@@ -275,6 +335,7 @@ export class Teacher {
         text: reply.text,
         hints: [...lesson.hints.map(toCard), ...lesson.lost.map(toWaitingCard)],
         state: 'done',
+        ...(thought ? { thought } : {}),
       });
       this.changed();
     } catch (error) {
@@ -306,6 +367,24 @@ export class Teacher {
   private changed(): void {
     this.onChanged?.(this.started ? this.save() : undefined);
   }
+
+  /**
+   * The learner's page, when there is one to show. The learner is told that it is being
+   * looked at, because opening it takes a moment.
+   */
+  private async look(snapshot: Snapshot, signal: AbortSignal): Promise<ShownPicture | undefined> {
+    if (!this.ports.look) {
+      return undefined;
+    }
+    this.ports.chat.status('thinking', 'Looking at your page');
+    try {
+      return await this.ports.look(snapshot, signal);
+    } finally {
+      if (!signal.aborted) {
+        this.ports.chat.status('thinking');
+      }
+    }
+  }
 }
 
 function toCard(hint: ResolvedHint): HintCard {
@@ -326,9 +405,25 @@ function toWaitingCard(hint: ResolvedLesson['lost'][number]): HintCard {
 
 function trimHistory(history: ChatMessage[]): ChatMessage[] {
   return history.slice(-HISTORY_MESSAGES).map((message) =>
-    message.content.length > MESSAGE_CHARS
+    typeof message.content === 'string' && message.content.length > MESSAGE_CHARS
       ? { ...message, content: `${message.content.slice(0, MESSAGE_CHARS)}...` }
       : message);
+}
+
+/** A picture as a page can show it: inside its own address. */
+export function dataAddress(picture: Picture): string {
+  return `data:${picture.mime};base64,${picture.base64}`;
+}
+
+/**
+ * Reads a picture the learner sent, as the panel gives it: an address that holds the
+ * picture itself. Nothing when it is not one, or is too large to send.
+ */
+export function sentPicture(address: string | undefined): Picture | undefined {
+  const match = typeof address === 'string' && address.length < 8_000_000
+    ? /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=]+)$/.exec(address)
+    : null;
+  return match ? { mime: match[1] as Picture['mime'], base64: match[2] } : undefined;
 }
 
 function describe(error: unknown): string {

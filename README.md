@@ -18,7 +18,8 @@
 
 You tell Brain what you want to build. From then on it teaches: one small step, the reason
 for it, what everything new is called and what it does, and a check that tells you the step
-worked. You type every line yourself. Brain has no way to change a file.
+worked. It reads your code, and it looks at your page. You type every line yourself. Brain
+has no way to change a file.
 
 It is written for someone new to programming, and it works with any model service that
 speaks the OpenAI request format, including one on your own network.
@@ -62,6 +63,16 @@ advance, and the instructor's words were not edited. Two things are worth knowin
 - The instructor did not find that bug by itself, though it had looked at the line that
   caused it. It found it once the learner said what the page looked like.
 
+**It can see now.** Since the version after that lesson, Brain takes a picture of the page
+and shows it to the instructor with each look. Given the same finished game, with no help
+at all, this is what it says:
+
+> What stands out is the picture: the canvas appears solid red with only a small green
+> rectangle, but the visible code does not set a red background. Line 11 fills the canvas
+> once without setting a fill color, and line 43 redraws the background before drawing the
+> snake. Ask yourself: what color is line 11 actually filling, and where is the red in the
+> picture coming from?
+
 The full transcript is in [docs/lesson-snake.md](docs/lesson-snake.md), and the game as the
 learner left it is [docs/snake-game.html](docs/snake-game.html): download it and open it in
 a browser to play.
@@ -70,6 +81,9 @@ a browser to play.
 
 - **One step at a time.** Each step adds one new idea and a few lines. It says which file,
   and after which line.
+- **It can see your page.** With each look at your work, the instructor is shown a picture
+  of your page as a browser shows it. So it notices what the code does not say: a color,
+  where something sits, whether something shows at all.
 - **Nothing is left unexplained.** The instructor assumes it is talking to someone new. It
   explains every term the first time it comes up, says what a thing is for before you use
   it, and goes through each line you added before moving on.
@@ -102,6 +116,37 @@ your work and answers. It is shown exactly which lines you changed since its las
 it talks about what you really did. The pause button at the top of the panel switches this
 off.
 
+## It sees what you see
+
+Code says what a page should do. Only the page says whether it worked: a background that
+came out red, a button off the edge, a picture that never loaded. So the instructor is shown
+the page.
+
+- **Your page, photographed by Brain.** When your project has a web page, Brain opens it in
+  a browser on your computer each time it looks at your work and the page has changed, and
+  takes a picture. The browser runs with no window, in a profile of its own that is thrown
+  away, so nothing is disturbed and nothing of your own browser is read. The picture is of
+  the page as it looks the moment it opens. Nothing else on your screen is ever captured.
+- **Anything else, shown by you.** Paste a screenshot into the chat, drop an image on it, or
+  choose the paperclip. It goes to the instructor with your words: an error dialog, a window
+  Brain cannot open, or something you want yours to look like.
+- **If your page runs on a server**, as most frameworks make it do, tell Brain the address in
+  the setting `brain.pageAddress` and it photographs that instead.
+- **The model has to take pictures.** Most newer ones do. If yours cannot, Brain says so
+  once and goes by the code alone; describe what you see instead.
+
+It needs a browser on the computer: Edge, which comes with Windows, or Chrome. Brain finds
+one by itself. To point it at another, set `brain.browserPath`.
+
+## You can watch it think
+
+A model that thinks before it answers gives better answers, and can take half a minute
+doing it. Brain shows that thinking live in the panel as it happens, and folds it into one
+line, saying how long it took, when the answer begins. If you would rather have a quick
+answer, switch `brain.thinking` off: on one home server a reply then took about 10 seconds
+instead of 40, but the instructor, shown a page with a red background, blamed a bug that
+did not exist instead of finding the real one.
+
 ## Install
 
 ### From a release
@@ -110,7 +155,7 @@ off.
 2. In VS Code, open the Extensions view, choose **Views and More Actions...** (**&middot;&middot;&middot;**),
    then **Install from VSIX...**, and pick the file. Or, from a terminal:
    ```
-   code --install-extension brain-0.2.0.vsix
+   code --install-extension brain-0.3.0.vsix
    ```
 3. Reload the window when asked.
 
@@ -154,6 +199,8 @@ The address and the model end up in the settings `brain.apiUrl` and `brain.model
   **Bigger hint** asks for more, and **Stop** drops a reply that is taking too long.
 - Hover a marked line and choose **Show me** to see the places a hint connects, with arrows
   between them. **Show me** on a hint's card does the same.
+- Paste a screenshot into the chat, drop an image on it, or choose the paperclip, to show
+  the instructor anything Brain cannot open by itself.
 - The conversation is kept with the project folder and comes back when you reopen it.
   **End the lesson**, one of the buttons at the top of the panel, clears it and the hints.
 
@@ -168,19 +215,24 @@ whenever a file with hints is opened. If that gets in the way, set `comments.ope
 | `brain.apiUrl` | | The address of the model service, including its version path. Set it with **Choose the model**. |
 | `brain.model` | | The name of the model to ask, as the service writes it. |
 | `brain.autoReview` | `true` | Have the instructor look at your work by itself after you stop typing, or run a command. |
-| `brain.thinking` | `true` | Let the model think in private before answering. Replies take longer but can be better. Switch it off for a model that thinks for a long time. |
+| `brain.thinking` | `true` | Let the model think before answering. Replies take longer but can be much better: without it, one model blamed a bug that did not exist. The thinking is shown live while it goes on. Switch it off for a quicker, shallower reply. |
+| `brain.vision` | `true` | Show the instructor a picture of your page with each look at your work, so that it can see what you see. A picture you paste in is sent whatever this is set to. |
+| `brain.pageAddress` | | Where your page is shown when it runs on a server of its own, such as `http://localhost:3000`. Leave it empty for Brain to open the HTML file in your project itself. |
+| `brain.browserPath` | | The program that opens your page for its picture. Leave it empty for Brain to find Edge or Chrome by itself. |
 
-## Your code and your key
+## Your code, your pictures and your key
 
 The instructor can only teach from what it can see, so it is sent the text files of the
-project, with line numbers, and what the terminal printed. It is never sent:
+project, with line numbers, what the terminal printed, a picture of your page when there is
+one, and any picture you send. It is never sent:
 
 - files that often hold secrets: `.env`, keys, credentials, `.npmrc`, `.git-credentials`;
 - installed packages (`node_modules`), lock files, minified files and source maps;
 - anything that is not a text file, such as pictures.
 
 Your key goes from VS Code's secret storage to the service you named, and nowhere else.
-Brain does not work in a folder you have not trusted.
+Brain does not work in a folder you have not trusted, and nothing outside your project's
+own page is ever captured.
 
 ## Try it without a model
 
@@ -192,7 +244,7 @@ focus window.
 
 ```
 src/contract/    The format hints are written in, and the matching that keeps a hint on its line.
-src/instructor/  The instructor: its rules, how it reads your work, the turn loop, the model connection.
+src/instructor/  The instructor: its rules, how it reads your work, how it photographs the page, the turn loop, the model connection.
 src/display/     Everything that draws: the chat panel, the pins in the editor, the focus window.
 sample/          The small program the sample lesson teaches on.
 demo/            A whole lesson with nobody at the keyboard, for taking pictures.
@@ -207,8 +259,9 @@ Checks:
 - `npm test`: the unit tests.
 - `npm run smoke`: runs the extension in a real VS Code window against the stand-in model,
   and reports what worked. Takes about a minute; leave the window alone.
-- `npm run try -- <address> <model> "<what you want to build>"`: asks a real model for a
-  first step, and prints what came back.
+- `npm run try -- <address> <model> "<what you want to build>" [folder]`: asks a real model
+  for a first step, and prints what came back. With `BRAIN_TRY_CHECK=1` it asks for a check
+  of the folder's work instead. When the folder has a web page, a picture of it goes too.
 - `npm run preview`: writes the focus window and the chat panel as plain pages to
   `build/preview/`.
 - `BRAIN_API_KEY=<key> npm run demo -- <address> <model>`: runs a whole lesson against a real
@@ -233,9 +286,12 @@ This is an early version.
   been tried.
 - How well it teaches depends on the model. The rules ask for small, explained steps, but a
   model can be briefer than a beginner needs.
-- The instructor sees the code, not the page. It can look straight at the cause of a bug and
-  call it harmless, as it did once in the lesson above. What you tell it about what you see
-  matters, which is also how a lesson with a person goes.
+- A good reply takes time. A model that thinks first, which is what gives the careful
+  answers, can take 40 seconds a reply on a home server, and more on a big project. The
+  thinking is shown live, so the wait is not a silent one.
+- Taking pictures has been tried with Edge on Windows and one model that can see. Chrome,
+  macOS and Linux should work the same way, since the same browser switches are used
+  everywhere, but they have not been tried.
 - It is not on the Marketplace yet. Install it from the release file.
 
 Problems and ideas are welcome in [Issues](https://github.com/woolcoxm/VisualCodeBrains/issues).

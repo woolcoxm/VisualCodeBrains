@@ -48,6 +48,30 @@ test('text found on several lines needs a line number to choose, and then takes 
   assert.equal(near.spot.line, 9);
 });
 
+test('the same words pointed at twice, when they are on two lines, are those two lines in order', () => {
+  const read = (lines: string[]) => (file: string) => (file === 'a.js' ? lines : undefined);
+  const hint: HintSpec = {
+    id: 'twice',
+    kind: 'bug',
+    title: 'Compare the two fills',
+    body: 'One sets the color the other uses.',
+    spots: [{ file: 'a.js', text: 'draw();' }, { file: 'a.js', text: 'draw();' }],
+    arrows: [{ from: 0, to: 1, label: 'compare' }],
+  };
+  const lesson = (): Lesson => ({ title: 'Lesson', hints: [hint] });
+  // Three lines and two places: nothing says which two, so the hint waits rather than guesses.
+  const unsure = resolveLesson(lesson(), read(['draw();', 'const a = 1;', 'draw();', 'draw();']));
+  assert.equal(unsure.hints.length, 0);
+  assert.match(unsure.lost[0]?.reason ?? '', /appears on 3 lines/);
+  // Two lines and two places: the first is the first of them, the second the second.
+  const placed = resolveLesson(lesson(), read(['const a = 1;', 'draw();', 'const b = 2;', 'draw();']));
+  assert.deepEqual(placed.hints[0]?.spots.map((spot) => spot.line), [2, 4]);
+  assert.equal(placed.hints[0]?.arrows.length, 1, 'the arrow between them stays');
+  // A line number given by the instructor is kept as it is.
+  const said = { ...hint, spots: [{ file: 'a.js', text: 'draw();', line: 3 }, { file: 'a.js', text: 'draw();', line: 1 }] };
+  assert.deepEqual(resolveLesson({ title: 'Lesson', hints: [said] }, read(['draw();', 'draw();', 'draw();'])).hints[0]?.spots.map((spot) => spot.line), [3, 1]);
+});
+
 test('a token that is not on the line leaves the spot pointing at the whole line', () => {
   const found = resolveSpot({ file: 'a.js', text: 'return text;', token: 'missing' }, LINES);
   assert.deepEqual(found, { spot: { file: 'a.js', line: 5, endLine: 5 } });

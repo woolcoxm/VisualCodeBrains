@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { startMockModel } from '../support/mockModel';
-import { askModel, completionsUrl, listModels, ModelError } from '../src/instructor/model';
+import { askModel, completionsUrl, listModels, ModelError, picturePart, refusesPictures, textOf } from '../src/instructor/model';
+import type { ChatMessage } from '../src/instructor/model';
 
 const settings = (url: string, apiKey = 'key') => ({ apiUrl: `${url}/`, model: 'mock', apiKey });
 const signal = (): AbortSignal => new AbortController().signal;
@@ -78,6 +79,76 @@ test('the model is left to think unless it is asked not to, and then it is asked
   } finally {
     await mock.close();
   }
+});
+
+test('a picture goes inside the message, the way services that can see take them', async () => {
+  const mock = await startMockModel(() => 'A red page with a green square.');
+  try {
+    const content: ChatMessage['content'] = [
+      { type: 'text', text: 'What is on this page?' },
+      picturePart({ mime: 'image/png', base64: 'cGFnZQ==' }),
+    ];
+    assert.equal(await askModel(settings(mock.url), [{ role: 'user', content }], () => {}, signal()), 'A red page with a green square.');
+    assert.equal(mock.calls()[0].pictures, 1);
+    assert.deepEqual(mock.calls()[0].messages, [{ role: 'user', content }]);
+    await askModel(settings(mock.url), [{ role: 'user', content: 'words only' }], () => {}, signal());
+    assert.equal(mock.calls()[1].pictures, 0);
+    assert.equal(textOf(content), 'What is on this page?');
+    assert.equal(textOf('words only'), 'words only');
+  } finally {
+    await mock.close();
+  }
+});
+
+test('a model\'s private thinking is handed over as it comes, apart from the answer', async () => {
+  const thought = 'Let me look at this page carefully.';
+  for (const how of [{ thinking: thought }, { thinking: thought, thinkingInline: true }]) {
+    const mock = await startMockModel(() => 'The answer.', how);
+    try {
+      const thoughts: string[] = [];
+      const pieces: string[] = [];
+      const answer = await askModel(settings(mock.url), [{ role: 'user', content: 'hello' }], (piece) => pieces.push(piece), signal(), (text) => thoughts.push(text));
+      assert.equal(answer, 'The answer.');
+      assert.equal(pieces.join(''), 'The answer.', 'none of the thinking is mixed into the answer');
+      // Each time the whole of the thinking so far; the last is all of it. With the thinking
+      // inside the text, the tag at the start takes room in the first piece.
+      const lengths = thoughts.map((text) => text.length);
+      assert.ok(lengths.every((length, index) => index === 0 || length > lengths[index - 1]), `not growing: ${lengths}`);
+      assert.equal(thoughts.at(-1), thought, how.thinkingInline ? 'the thinking, though its tags were cut in two by the pieces' : 'the thinking');
+    } finally {
+      await mock.close();
+    }
+  }
+  const whole = await startMockModel(() => 'The answer.', { unstreamed: true, thinking: 'hmm' });
+  try {
+    const thoughts: string[] = [];
+    await askModel(settings(whole.url), [{ role: 'user', content: 'hello' }], () => {}, signal(), (text) => thoughts.push(text));
+    assert.deepEqual(thoughts, ['hmm'], 'a reply in one piece carries its thinking too');
+  } finally {
+    await whole.close();
+  }
+});
+
+test('a model that cannot see is known by its refusal, and by nothing else', async () => {
+  const mock = await startMockModel(() => '', { refusePictures: true });
+  try {
+    await assert.rejects(
+      askModel(settings(mock.url), [{ role: 'user', content: [picturePart({ mime: 'image/jpeg', base64: 'cw==' })] }], () => {}, signal()),
+      (error: unknown) => error instanceof ModelError && refusesPictures(error) && /image input/.test(error.message),
+    );
+  } finally {
+    await mock.close();
+  }
+  const refusal = (status: number | undefined, message: string): boolean =>
+    refusesPictures(new ModelError(`The model service refused the request (${status}). {"error":{"message":"${message}"}}`, status));
+  assert.equal(refusal(400, 'this model does not support image input'), true);
+  assert.equal(refusal(422, '"image_url" content part type is not allowed'), true);
+  assert.equal(refusal(400, 'no image token capacity'), true);
+  assert.equal(refusal(500, 'image input'), false, 'trouble on the service\'s own side is not about the picture');
+  assert.equal(refusal(429, 'too many requests'), false);
+  assert.equal(refusal(400, 'The model name may be wrong'), false, 'a refusal that does not mention pictures');
+  assert.equal(refusal(undefined, 'image input'), false, 'not a refusal at all');
+  assert.equal(refusesPictures(new Error('image input')), false);
 });
 
 test('stopping while a reply is arriving ends it', async () => {

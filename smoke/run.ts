@@ -5,7 +5,7 @@ import type { ChatItem } from '../src/contract/chat';
 import type { Instructor } from '../src/extension';
 import { SAMPLE_FILE, sampleLesson } from '../src/instructor/sampleLesson';
 import {
-  MOCK_FIRST_PINNED, MOCK_FIRST_TEXT, MOCK_GOAL, MOCK_LATER_PINNED, MOCK_WAITING_TITLE,
+  MOCK_FIRST_PINNED, MOCK_FIRST_TEXT, MOCK_GOAL, MOCK_LATER_PINNED, MOCK_SEEN_PICTURE, MOCK_WAITING_TITLE,
 } from '../support/mockLesson';
 
 /**
@@ -363,5 +363,31 @@ async function lessonSteps(check: Check, report: string[], save: (state: string)
       'the press is not in the conversation');
     await vscode.commands.executeCommand('brain.endLesson');
     return 'the work was looked at';
+  });
+
+  await check('a page in the project is photographed and shown to the instructor', async (app) => {
+    const folder = vscode.workspace.workspaceFolders?.[0].uri;
+    expect(folder, 'the window has no folder open');
+    const page = vscode.Uri.joinPath(folder, 'index.html');
+    await vscode.workspace.fs.writeFile(page, Buffer.from(
+      '<!DOCTYPE html>\n<html>\n  <body style="margin:0;background:red">\n    <h1>Hello</h1>\n  </body>\n</html>\n'));
+    try {
+      const before = app.teacher.turnCount;
+      await app.teacher.check();
+      await settled(app, before + 1, 'the look at the page', TURN_TIMEOUT_MS + 30_000);
+      const reply = replies(app).at(-1);
+      expect(reply?.state === 'done', `the reply did not arrive: ${reply?.error ?? reply?.state}`);
+      if (!LIVE) {
+        expect(reply.text.startsWith(`${MOCK_SEEN_PICTURE} 1.`), `the model was not shown the page: ${reply.text.slice(0, 80)}`);
+        return 'the page was photographed, and the picture went with the request';
+      }
+      const said = reply.text.split('\n').find((line) => /red/i.test(line));
+      report.push('', 'What the instructor said about the red page:', indented(reply.text), '');
+      save('RUNNING');
+      return said ? `it saw it: "${said.trim().slice(0, 120)}"` : 'it said nothing about the page being red';
+    } finally {
+      await vscode.commands.executeCommand('brain.endLesson');
+      await vscode.workspace.fs.delete(page);
+    }
   });
 }

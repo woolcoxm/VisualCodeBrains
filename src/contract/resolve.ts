@@ -23,6 +23,11 @@ export type LineReader = (file: string) => string[] | undefined;
 
 export type SpotResult = { spot: Spot } | { error: string };
 
+/** The lines a piece of text is on, counting from one. */
+export function linesWith(text: string, lines: string[]): number[] {
+  return lines.flatMap((line, index) => (line.includes(text) ? [index + 1] : []));
+}
+
 /**
  * Finds a spot in the real file by its text rather than its line number, so that it
  * survives the learner adding or removing lines above it. Nothing found, or found in
@@ -30,10 +35,7 @@ export type SpotResult = { spot: Spot } | { error: string };
  * better dropped than pinned to the wrong line.
  */
 export function resolveSpot(ref: SpotRef, lines: string[]): SpotResult {
-  const hits: number[] = [];
-  lines.forEach((text, index) => {
-    if (text.includes(ref.text)) hits.push(index + 1);
-  });
+  const hits = linesWith(ref.text, lines);
   if (hits.length === 0) {
     return { error: `"${ref.text}" is no longer anywhere in ${ref.file}` };
   }
@@ -76,11 +78,30 @@ export function resolveLesson(lesson: Lesson, readLines: LineReader): ResolvedLe
   for (const spec of lesson.hints) {
     const spots: Spot[] = [];
     let failure: { file: string; reason: string; missingFile: boolean } | undefined;
+    // A hint that points at the same words more than once, when they are on just as many
+    // lines, means those lines in order: the first place is the first of them.
+    const repeated = new Map<string, number>();
     for (const ref of spec.spots) {
-      const lines = linesOf(ref.file);
+      repeated.set(ref.text, (repeated.get(ref.text) ?? 0) + 1);
+    }
+    const used = new Map<string, number[]>();
+    for (const given of spec.spots) {
+      const lines = linesOf(given.file);
       if (!lines) {
-        failure = { file: ref.file, reason: `"${ref.file}" does not exist yet, or cannot be read.`, missingFile: true };
+        failure = { file: given.file, reason: `"${given.file}" does not exist yet, or cannot be read.`, missingFile: true };
         break;
+      }
+      let ref = given;
+      const count = repeated.get(given.text) ?? 0;
+      if (count > 1 && given.line === undefined && linesOf(given.file) === lines) {
+        const hits = linesWith(given.text, lines);
+        const taken = used.get(given.text) ?? [];
+        const next = hits.length === count ? hits.find((hit) => !taken.includes(hit)) : undefined;
+        if (next !== undefined) {
+          taken.push(next);
+          used.set(given.text, taken);
+          ref = { ...given, line: next };
+        }
       }
       const found = resolveSpot(ref, lines);
       if ('error' in found) {

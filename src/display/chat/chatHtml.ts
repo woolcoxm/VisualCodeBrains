@@ -19,8 +19,9 @@ export function renderChatPage(options: ChatPageOptions): string {
   const nonce = options.nonce ? ` nonce="${options.nonce}"` : '';
   const theme = options.previewTheme ? PREVIEW_THEME[options.previewTheme] : '';
   const bodyClass = options.previewTheme ? ` class="vscode-${options.previewTheme}"` : '';
+  // Pictures the learner sends are shown from inside the page itself, and from nowhere else.
   const csp = options.nonce
-    ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${options.nonce}'; script-src 'nonce-${options.nonce}';">`
+    ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${options.nonce}'; script-src 'nonce-${options.nonce}'; img-src data:;">`
     : '';
   return [
     '<!DOCTYPE html>',
@@ -48,9 +49,15 @@ export function renderChatPage(options: ChatPageOptions): string {
     '<button class="btn" data-action="hint">Bigger hint</button>',
     '<button class="btn stop" data-action="stop" hidden>Stop</button>',
     '</div>',
+    '<div class="attachment" id="attachment" hidden>',
+    '<img id="attachment-picture" alt="The picture that will be sent">',
+    '<button class="link" data-action="detach">Remove picture</button>',
+    '</div>',
     '<div class="box">',
+    `<button class="clip" data-action="pick" title="Send a picture: paste one, drop one here, or choose a file">${CLIP}</button>`,
     '<textarea id="input" rows="1" placeholder="Ask something, or say what to do next"></textarea>',
     '<button class="send" data-action="send" title="Send (Enter; Shift+Enter for a new line)">Send</button>',
+    '<input id="picture-file" type="file" accept="image/*" hidden>',
     '</div>',
     '</footer>',
     '</div>',
@@ -69,11 +76,11 @@ export function renderChatItem(item: ChatItem): string {
       return `<article class="msg note" data-id="${item.id}"><div class="bubble">${paragraphs(item.text)}</div></article>`;
     case 'learner':
       return `<article class="msg learner${item.action ? ' action' : ''}" data-id="${item.id}">` +
-        `<div class="bubble">${escapeHtml(item.text)}</div></article>`;
+        `<div class="bubble">${escapeHtml(item.text)}${pictureIn(item.picture)}</div></article>`;
     case 'teacher': {
       const text = item.text
         ? `<div class="bubble">${renderChatMarkdown(item.text)}</div>`
-        : item.state === 'streaming'
+        : item.state === 'streaming' && !item.thought
           ? '<div class="thinking">Thinking&hellip;</div>'
           : '';
       const problem = item.error
@@ -82,9 +89,35 @@ export function renderChatItem(item: ChatItem): string {
           ? '<div class="problem quiet">Stopped. Your work is safe: nothing was written.</div>'
           : '';
       return `<article class="msg teacher" data-id="${item.id}" data-state="${item.state}">` +
-        `${text}${item.hints.map(renderCard).join('')}${problem}</article>`;
+        `${thoughtOf(item)}${text}${item.hints.map(renderCard).join('')}${problem}</article>`;
     }
   }
+}
+
+/** How much of the thinking is shown while it goes on: the latest of it, since it is read as it comes. */
+const LIVE_THOUGHT_CHARS = 700;
+
+/**
+ * The model's private thinking, when it sent any: live while it goes on, so that the wait
+ * is seen for what it is, and folded away into a line once the answer has begun.
+ */
+function thoughtOf(item: Extract<ChatItem, { kind: 'teacher' }>): string {
+  const thought = item.thought?.text.trim();
+  if (!thought || !item.thought) {
+    return '';
+  }
+  const seconds = item.thought.ms < 1000 ? 'under a second' : `${Math.round(item.thought.ms / 1000)} seconds`;
+  if (!item.text) {
+    if (item.state !== 'streaming') {
+      return ''; // no answer came, and the reply says why
+    }
+    const latest = item.thought.text.trimEnd().slice(-LIVE_THOUGHT_CHARS);
+    return '<div class="thought live">' +
+      `<div class="thought-head">Thinking <span class="quiet">${seconds} so far</span></div>` +
+      `<div class="thought-text">${escapeHtml(latest)}</div></div>`;
+  }
+  return `<details class="thought"><summary>Thought for ${seconds} before answering</summary>` +
+    `<div class="thought-text">${escapeHtml(thought)}</div></details>`;
 }
 
 /**
@@ -132,6 +165,16 @@ function blocks(text: string): string {
     })
     .join('');
 }
+
+/** A picture the learner sent, as they sent it: from inside the page, and only as a picture. */
+function pictureIn(address: string | undefined): string {
+  return typeof address === 'string' && address.startsWith('data:image/')
+    ? `<img class="picture" src="${escapeHtml(address)}" alt="The picture you sent">`
+    : '';
+}
+
+/** The paperclip by the box, for sending a picture. */
+const CLIP = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4 6.5v5a3 3 0 0 0 6 0V4a2 2 0 1 0-4 0v7a1 1 0 0 0 2 0V6.5h1V11a2 2 0 0 1-4 0V4a3 3 0 0 1 6 0v7.5a4 4 0 0 1-8 0v-5H4z"/></svg>';
 
 function renderCard(card: HintCard): string {
   const kind = KINDS[card.kind];

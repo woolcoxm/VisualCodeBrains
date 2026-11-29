@@ -56,12 +56,44 @@ test('a reply that is still arriving, was stopped, or failed says which', () => 
   assert.match(renderChatItem({ id: 'm0', kind: 'learner', text: 'Check my work', action: true }), /class="msg learner action"/);
 });
 
-test('the page is self-contained and locked down', () => {
+test('the model\'s thinking is shown live while it goes on, and folded into a line once the answer begins', () => {
+  const thinking = { text: 'Line 48 <sets> the color.\nSo the fill is red.', ms: 36_000 };
+  const live = renderChatItem({ ...reply('m1', '', 'streaming'), thought: thinking });
+  assert.match(live, /class="thought live"/);
+  assert.match(live, /Thinking <span class="quiet">36 seconds so far<\/span>/);
+  assert.match(live, /Line 48 &lt;sets&gt; the color\./, 'shown as text, never as part of the page');
+  assert.doesNotMatch(live, /Thinking&hellip;/, 'the waiting sign gives way to the real thing');
+
+  const begun = renderChatItem({ ...reply('m1', 'Look near the end.', 'streaming'), thought: thinking });
+  assert.match(begun, /<details class="thought"><summary>Thought for 36 seconds before answering<\/summary>/);
+  assert.match(begun, /So the fill is red\./, 'all of it is there to be opened');
+  assert.equal((begun.match(/<details[^>]*open/) ?? []).length, 0, 'folded, not open, so that it does not push the answer down');
+
+  const done = renderChatItem({ ...reply('m1', 'Look near the end.', 'done'), thought: { text: 'Brief.', ms: 400 } });
+  assert.match(done, /Thought for under a second before answering/);
+  // With no answer, the failure says enough; with no thinking, nothing is said about it.
+  assert.doesNotMatch(renderChatItem({ ...reply('m1', '', 'failed', [], 'No model.'), thought: thinking }), /thought/);
+  assert.doesNotMatch(renderChatItem(reply('m1', '', 'streaming')), /thought/i);
+});
+
+test('a picture the learner sent is shown from inside the panel, and nothing from anywhere else is shown as one', () => {
+  const html = renderChatItem({ id: 'm1', kind: 'learner', text: 'Why is it red?', action: false, picture: 'data:image/jpeg;base64,c2VudA==' });
+  assert.match(html, /<img class="picture" src="data:image\/jpeg;base64,c2VudA==" alt="The picture you sent">/);
+  assert.match(html, /Why is it red\?/);
+  // Only a picture held in the panel itself is a picture. An address elsewhere is not put on the page.
+  const elsewhere = renderChatItem({ id: 'm1', kind: 'learner', text: 'x', action: false, picture: 'https://elsewhere.example/p.png' });
+  assert.doesNotMatch(elsewhere, /<img|elsewhere\.example/);
+  const broken = renderChatItem({ id: 'm1', kind: 'learner', text: 'x', action: false, picture: 'data:image/png;base64,x" onerror="alert(1)' });
+  assert.doesNotMatch(broken, /onerror="alert/, 'quotes in an address cannot end the attribute');
+});
+
+test('the page is self-contained and locked down, and lets a picture be pasted or chosen', () => {
   const html = renderChatPage({ css: 'body{}', client: 'post({})', nonce: 'abc' });
-  assert.match(html, /Content-Security-Policy" content="[^"]*'nonce-abc'/);
+  assert.match(html, /Content-Security-Policy" content="[^"]*'nonce-abc'[^"]*img-src data:;/, 'pictures come from inside the page, and from nowhere else');
   assert.match(html, /<script nonce="abc">post\(\{\}\)<\/script>/);
-  for (const action of ['send', 'check', 'next', 'hint', 'stop', 'configure']) {
+  for (const action of ['send', 'check', 'next', 'hint', 'stop', 'configure', 'pick', 'detach']) {
     assert.match(html, new RegExp(`data-action="${action}"`), action);
   }
+  assert.match(html, /type="file" accept="image\/\*"/);
   assert.equal(renderChatPage({ css: '', client: '', previewTheme: 'light' }).includes('Content-Security-Policy'), false);
 });

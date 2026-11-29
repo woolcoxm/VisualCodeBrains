@@ -2,13 +2,13 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import type { ChatItem, ChatPort, ChatStatus, TurnResult } from '../../contract/chat';
+import type { ChatItem, ChatPort, ChatStatus, Thinking, TurnResult } from '../../contract/chat';
 import { CHAT_CSS } from './chatCss';
 import { renderChatItem, renderChatPage } from './chatHtml';
 
-/** What the learner did in the panel. */
+/** What the learner did in the panel. `picture` is a picture they sent with their words, as its own data address. */
 export type ChatAction =
-  | { type: 'send'; text: string }
+  | { type: 'send'; text: string; picture?: string }
   | { type: 'check' | 'next' | 'hint' | 'stop' | 'configure' }
   | { type: 'open'; file: string; line: number | undefined }
   | { type: 'focus'; hint: string };
@@ -27,6 +27,7 @@ const WELCOME = [
   '**Brain guides you through building a project, one step at a time, and never writes the code for you.**',
   'Type what you want to build below and press Enter. Hints get pinned to your lines as you go.',
   'Or choose **Check my work** to have the code you have open looked at first.',
+  'Brain takes a picture of your page to show the instructor what you see. To show it anything else, paste a picture here or choose the paperclip.',
 ].join('\n\n');
 
 /**
@@ -120,14 +121,24 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
     this.push({ id: this.id(), kind: 'note', text });
   }
 
-  learner(text: string, action = false): void {
-    this.push({ id: this.id(), kind: 'learner', text, action });
+  learner(text: string, action = false, picture?: string): void {
+    this.push({ id: this.id(), kind: 'learner', text, action, ...(picture ? { picture } : {}) });
   }
 
   begin(): string {
     const id = this.id();
     this.push({ id, kind: 'teacher', text: '', hints: [], state: 'streaming' });
     return id;
+  }
+
+  think(id: string, thought: Thinking): void {
+    const reply = this.reply(id);
+    if (!reply) {
+      return;
+    }
+    reply.thought = thought;
+    this.toRedraw.add(id);
+    this.redrawTimer ??= setTimeout(() => this.redraw(), REDRAW_EVERY_MS);
   }
 
   stream(id: string, markdown: string): void {
@@ -149,6 +160,7 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
     reply.hints = result.hints;
     reply.state = result.state;
     reply.error = result.error;
+    reply.thought = result.thought;
     this.toRedraw.delete(id);
     this.draw(reply);
   }
@@ -173,7 +185,7 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
     if (typeof message !== 'object' || message === null) {
       return;
     }
-    const { type, text, file, line, hint, id } = message as Record<string, unknown>;
+    const { type, text, file, line, hint, id, picture } = message as Record<string, unknown>;
     // The page reports each message it has put on screen, which is how anyone outside knows it really draws.
     if (type === 'drawn' && typeof id === 'string') {
       this.drawn.add(id);
@@ -185,7 +197,8 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
       return;
     }
     if (type === 'send' && typeof text === 'string') {
-      act({ type: 'send', text });
+      // A picture comes as its own address, made by the page from what was pasted or chosen. Nothing else is taken for one.
+      act({ type: 'send', text, ...(typeof picture === 'string' && picture.startsWith('data:image/') ? { picture } : {}) });
     } else if (type === 'check' || type === 'next' || type === 'hint' || type === 'stop' || type === 'configure') {
       act({ type });
     } else if (type === 'open' && typeof file === 'string') {
