@@ -9,7 +9,7 @@ body {
   color: var(--vscode-foreground, #cccccc);
   background: var(--vscode-editor-background, #1e1e1e);
   font-family: var(--vscode-font-family, system-ui, sans-serif);
-  font-size: var(--vscode-font-size, 13px);
+  font-size: calc(var(--vscode-font-size, 13px) * 1.1);
   --gutter: 56px;
   --channel: 36px;
   --line-height: 22px;
@@ -36,26 +36,17 @@ code {
 .focus-header {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   padding: 10px 16px;
   border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
 }
-.badge {
-  flex: none;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  padding: 2px 8px;
-  border-radius: 10px;
-  border: 1px solid var(--kind);
-  color: var(--kind);
-  white-space: nowrap;
-}
+/* What kind of hint this is, said in plain words with its colour. */
+.kind { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; color: var(--kind); white-space: nowrap; }
+.kind .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--kind); }
 .focus-title {
   flex: 1;
   min-width: 0;
-  font-size: 1.2em;
+  font-size: 1.15em;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -63,7 +54,7 @@ code {
 }
 .btn {
   flex: none;
-  font-size: 12px;
+  font-size: 0.95em;
   padding: 4px 10px;
   white-space: nowrap;
   background: var(--vscode-button-secondaryBackground, #3a3d41);
@@ -71,14 +62,23 @@ code {
 }
 .btn:hover { background: var(--vscode-button-secondaryHoverBackground, #45494e); }
 .btn:active { opacity: 0.8; }
-.focus-body {
+
+/* Two columns: what the places are, in plain words, and what to do about them. */
+.columns {
   flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
   padding: 10px 16px 12px;
-  line-height: 1.55;
+  line-height: 1.5;
   border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
 }
-.focus-body p { margin: 0 0 8px; }
-.focus-body p:last-child { margin-bottom: 0; }
+.column h3 { margin: 0 0 4px; font-size: 1em; font-weight: 700; }
+.column p { margin: 0 0 6px; }
+.column p:last-child { margin-bottom: 0; }
+.column .go { margin-top: 6px; }
+.jump { color: var(--vscode-textLink-foreground, #4fa6ff); padding: 0; font-size: inherit; }
+.jump:hover { text-decoration: underline; }
 
 .scroll { flex: 1; min-height: 0; overflow: auto; }
 .diagram { position: relative; padding: 4px 16px 8px; }
@@ -103,7 +103,7 @@ svg.arrows {
 .elided {
   height: 20px;
   line-height: 20px;
-  font-size: 11px;
+  font-size: 0.92em;
   font-style: italic;
   color: var(--vscode-descriptionForeground, #9d9d9d);
 }
@@ -112,16 +112,16 @@ svg.arrows {
   align-items: baseline;
   gap: 10px;
   height: 26px;
-  font-size: 11px;
+  font-size: 0.92em;
   color: var(--vscode-descriptionForeground, #9d9d9d);
 }
 .block-head .file { font-weight: 600; color: var(--vscode-foreground, #cccccc); }
-.block-head .jump { margin-left: auto; color: var(--vscode-textLink-foreground, #4fa6ff); }
-.block-head .jump:hover { text-decoration: underline; }
+.block-head .jump { margin-left: auto; }
 .code {
   border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
   border-radius: 4px;
   padding: 4px 0;
+  margin-bottom: 8px;
 }
 .ln {
   display: flex;
@@ -146,6 +146,9 @@ svg.arrows {
 .ln .tx { flex: none; height: var(--line-height); }
 .ln.spot { background: color-mix(in srgb, var(--kind) 13%, transparent); }
 .ln.spot .no { color: var(--kind); font-weight: 700; }
+/* The line the learner works on is the one marked in the editor, and says the same thing beside it. */
+.ln.work { background: color-mix(in srgb, var(--kind) 20%, transparent); box-shadow: inset 3px 0 0 var(--kind); }
+.ln.work .no { color: var(--kind); font-weight: 700; }
 mark.tok {
   background: none;
   color: inherit;
@@ -157,11 +160,11 @@ mark.tok {
 .tag {
   margin-left: 1.5em;
   font-family: var(--vscode-font-family, system-ui, sans-serif);
-  font-size: 12px;
+  font-size: 0.92em;
   font-style: italic;
   color: var(--kind);
 }
-.legend { list-style: none; margin: 8px 0 0; padding: 0 4px 12px; font-size: 12px; }
+.legend { list-style: none; margin: 8px 0 0; padding: 0 4px 12px; font-size: 0.95em; }
 .legend:empty { display: none; }
 .legend li { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
 .legend .num {

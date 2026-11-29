@@ -5,6 +5,90 @@ and version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-29
+
+A hint now points at the place of the change, the instructor says what to do in words a
+beginner can follow, and there is a real way out when you are stuck.
+
+### Changed
+
+- **A hint says where the change goes.** The instructor marks the line the change hangs
+  on and says whether that line itself is to be changed, or a new line goes above it or
+  under it. The marker then sits on the very line you will type on: for "a new line under
+  this one", on the empty line under it, with the words "Add a new line here: …". Once
+  you have typed on that line, it says "Added. Press Check my work."
+- **A note under the line** holds the whole instruction, and offers **Show me** and
+  **Done: check my work**. The first thing to be done has its note open; the others are
+  folded.
+- **The editor comes to the step.** When a new step arrives, its line is brought into
+  view.
+- **Every step has four parts**, each under its own heading: **What to do** (a numbered
+  list, saying exactly where the change goes), **Why**, **What each new thing means**,
+  and **How to check it**. The first time a step needs something done in the editor
+  itself (creating a file, opening the terminal), the instructor says how, click by
+  click.
+- **Every reply that asks for something to be done** ends with Brain's own line: "When
+  you have done this, press **Check my work**. Stuck? Press **I need a hint**."
+- **One reply for each change.** After you stop typing, the instructor runs the program
+  before it looks, so its reply is about what the program really did. Before the run,
+  your open files are saved, so the program that runs is the one on your screen.
+- **When something is wrong**, the instructor says so in its first line, says where, and
+  says how to fix it. It no longer answers a bug with a question and nothing else.
+- **Your project** at the top of the panel lists the steps the instructor has laid out,
+  with the step in hand marked, so the goal is never out of sight.
+- The panel's words are larger, kinds of hint are named in plain words (**Do this**,
+  **Fix this**, **A better way**, **Not safe**, **Think about**), and the run card says
+  "ran without an error" instead of "ended with code 0".
+- The pause before the instructor looks after an edit is 8 seconds instead of 4, so that
+  a pause to read the instruction is not taken for having finished.
+- The sample lesson is written to the same standard.
+
+### Added
+
+- **Hints in three presses.** The button is **I need a hint** (points at the place and
+  says what to look for), then **A clearer hint** (says what is wrong or missing, and what
+  should happen instead), then **Tell me exactly what to change** (numbered steps: file,
+  line, what to remove, what to type; you type it). The count starts again with each new
+  step.
+- The **Show me** window has two columns, "In plain words" and "What to do", with a way
+  to the line, and marks the same line as the editor.
+- The command **Brain: Keep the Comments panel closed**, and a tip the first time a hint
+  is pinned, since VS Code opens its own Comments panel when it sees one.
+- A reply that did not arrive because the request was too long for the model says so, and
+  what to do about it.
+- A release is described by its own section of this file.
+
+### Fixed
+
+- A command that installs software (`pip install`, `npm install`, `cargo add`, `winget
+  install` and the like) is refused like one that deletes files. The instructor was
+  already told never to write one, but nothing stopped it.
+- The panel always showed "The picture that will be sent" with a broken picture above the
+  box, whether or not a picture was attached.
+- When the instructor quoted a line containing three backticks (a Markdown file), the
+  hints that came with the reply were cut in half and their raw text was shown.
+- The account of a run was shown under the instructor's reply; it is now above it, where
+  it happened.
+- One place of a hint that could not be found no longer took the whole hint with it.
+- Arrows in the Show me window are drawn only between places that are far apart; an arrow
+  between neighbouring lines only crossed the code.
+- "Next step" and the hint button were clickable before any lesson, and could do nothing.
+- After an edit, the status line said "Watching for your edits" even when that was
+  switched off.
+- The panel did not stay at the end of the conversation when the steps of the project
+  changed, so the end of a reply could sit below the fold.
+- A numbered list that a blank line broke in two started again at 1.
+- When the instructor quoted the same instruction to press Check my work that Brain
+  writes under every step, it was shown twice.
+
+### Added, for when the model does less than it is asked
+
+- When a reply comes without the block that marks the places of its changes, Brain asks
+  the model for that block alone, and the reply is shown with its marks.
+- When a model names the new line instead of the line it hangs on, the line number it
+  gives is used.
+- Several hints for the same line are marked once, and the others stay in the panel.
+
 ## [0.4.0] - 2026-11-29
 
 The instructor can run the program.

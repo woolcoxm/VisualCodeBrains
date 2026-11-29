@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ChatPort, ChatStatus, RunCard, Thinking, TurnResult } from '../src/contract/chat';
+import type { Plan } from '../src/contract/plan';
 import { resolveLesson } from '../src/contract/resolve';
 import type { HintSpec } from '../src/contract/types';
 import type { Snapshot } from '../src/instructor/context';
 import { ModelError, textOf, type ChatMessage, type ContentPart, type Picture } from '../src/instructor/model';
 import { INSTRUCTOR_PROMPT } from '../src/instructor/prompt';
-import { sentPicture, Teacher, type AskModel, type TeacherPorts } from '../src/instructor/teacher';
+import { sentPicture, Teacher, wordsForAnEdit, type AskModel, type LessonState, type TeacherPorts } from '../src/instructor/teacher';
 import type { RunSpec } from '../src/instructor/protocol';
 import type { RunResult } from '../src/instructor/runner';
 import { Screen } from '../src/instructor/screen';
@@ -38,6 +39,10 @@ class FakeChat implements ChatPort {
   /** What was said while thinking, such as that the page is being looked at. */
   statusTexts: string[] = [];
   streams: string[] = [];
+  /** The steps of the project as they were last shown. */
+  plans: (Plan | undefined)[] = [];
+  /** How many hints the learner had been given, each time the button was named. */
+  hints: number[] = [];
 
   reset(goal: string): void { this.resets.push(goal); }
   setGoal(goal: string): void { this.goals.push(goal); }
@@ -52,6 +57,8 @@ class FakeChat implements ChatPort {
   end(_id: string, result: TurnResult): void { this.ends.push(result); }
   status(state: ChatStatus, text?: string): void { this.statuses.push(state); this.statusTexts.push(text ?? ''); }
   ran(run: RunCard): void { this.runs.push(run); }
+  plan(plan: Plan | undefined): void { this.plans.push(plan); }
+  hint(level: number): void { this.hints.push(level); }
 }
 
 /** A stand-in for what happens when the program is run, and for what is installed: both only remember and answer. */
@@ -122,15 +129,23 @@ test('a goal becomes the first request, and the reply\'s hints are pinned and sh
   assert.equal(saved[0]?.goal, GOAL);
 });
 
-test('a hint about a file that does not exist yet waits in the chat instead of being pinned', async () => {
+test('a hint about a file that does not exist yet waits in the chat instead of being pinned, and keeps its words', async () => {
   const { teacher, chat } = harness(async () => reply('Create `storage.js`.', [
-    { kind: 'task', title: 'New file', body: 'Make it.', spots: [{ file: 'storage.js', text: '' }] },
+    { kind: 'task', title: 'New file', body: 'Make it.', spots: [{ file: 'storage.js', text: '', where: 'file' }] },
   ]));
   await teacher.start(GOAL);
   const [card] = chat.ends[0].hints;
   assert.equal(card.line, undefined);
   assert.equal(card.file, 'storage.js');
-  assert.match(card.reason ?? '', /Waiting for "storage.js" to exist\./);
+  assert.equal(card.newFile, true);
+  assert.equal(card.body, 'Make it.', 'the instruction is still shown');
+
+  // A hint whose line is not there yet says so, instead of "could not find the line".
+  const later = harness(async () => reply('Add a function.', [
+    { kind: 'task', title: 'function render()', body: 'Under the loop.', spots: [{ file: 'sample/todo.js', text: 'function render() {' }] },
+  ]));
+  await later.teacher.start(GOAL);
+  assert.match(later.chat.ends[0].hints[0].reason ?? '', /about a line that is not in sample\/todo\.js right now/);
 });
 
 test('a request that fails is explained, and the lesson goes on', async () => {
@@ -182,8 +197,8 @@ test('the buttons send the words they stand for, and are shown as buttons', asyn
   const { teacher, chat } = harness(async () => reply('ok', []));
   await teacher.start(GOAL);
   await teacher.check();
-  await teacher.biggerHint();
-  assert.deepEqual(chat.learners, [{ text: 'Check my work', action: true }, { text: 'Bigger hint', action: true }]);
+  await teacher.hint();
+  assert.deepEqual(chat.learners, [{ text: 'Check my work', action: true }, { text: 'I need a hint', action: true }]);
 });
 
 test('requests that arrive while the instructor is thinking are held, and bursts of one kind become one', async () => {
@@ -284,17 +299,112 @@ test('"Check my work" before any goal begins the lesson with a look at the work'
   assert.deepEqual(chat.goals, ['A way to mark a task as done']);
 });
 
-test('before any lesson, "Next step" and "Bigger hint" say what to do first instead of ignoring the press', async () => {
+test('before any lesson, "Next step" and the hint button say what to do first instead of ignoring the press', async () => {
   let asked = 0;
   const { teacher, chat } = harness(async () => {
     asked += 1;
     return reply('x', []);
   });
   await teacher.nextStep();
-  await teacher.biggerHint();
+  await teacher.hint();
   assert.equal(asked, 0);
   assert.equal(chat.notes.length, 2);
-  assert.match(chat.notes[0], /Tell me first what you want to build/);
+  assert.match(chat.notes[0], /First say what you want to build/);
+});
+
+test('a hint comes in three presses, each saying more than the last, and starts over with each new step', async () => {
+  const requests: ChatMessage[][] = [];
+  const { teacher, chat } = harness(async (messages) => {
+    requests.push(messages);
+    return reply('A hint.', []);
+  });
+  await teacher.start(GOAL);
+  assert.deepEqual(chat.hints, [0], 'the button asks for a hint');
+
+  await teacher.hint();
+  assert.equal(chat.learners.at(-1)?.text, 'I need a hint');
+  let asked = textOf(requests[1].at(-1)?.content ?? '');
+  assert.match(asked, /asks for a hint\. Point at the place in the code and say what to look for/);
+  assert.match(asked, /Do not say yet what is wrong/);
+  assert.deepEqual(chat.hints, [0, 1]);
+
+  await teacher.hint();
+  assert.equal(chat.learners.at(-1)?.text, 'A clearer hint');
+  asked = textOf(requests[2].at(-1)?.content ?? '');
+  assert.match(asked, /Say in plain words what is wrong or missing, and what should happen instead/);
+  assert.deepEqual(chat.hints.slice(-1), [2]);
+
+  await teacher.hint();
+  assert.equal(chat.learners.at(-1)?.text, 'Tell me exactly what to change');
+  asked = textOf(requests[3].at(-1)?.content ?? '');
+  assert.match(asked, /which file, which line, what to remove and what to type/);
+  assert.match(asked, /The learner types it themselves/);
+
+  // A fourth press asks for the exact change again, and goes no further.
+  await teacher.hint();
+  assert.equal(chat.learners.at(-1)?.text, 'Tell me exactly what to change');
+
+  // Any reply that is not a hint is a new step.
+  await teacher.check();
+  assert.deepEqual(chat.hints.slice(-2), [2, 0], 'the button asks for a hint again');
+});
+
+test('the steps of the project are shown as the instructor lays them out, kept from reply to reply, and saved with the lesson', async () => {
+  const STEPS = ['Create the file', 'Print one line', 'Make it repeat'];
+  const withPlan = (text: string, done: number): string => `${text}\n\n\`\`\`brain\n${JSON.stringify({ hints: [], plan: { steps: STEPS, done } })}\n\`\`\``;
+  const kept: (LessonState | undefined)[] = [];
+  let replies = 0;
+  const { teacher, chat } = harness(async () => {
+    replies += 1;
+    return replies === 1 ? withPlan('Step 1.', 0) : replies === 2 ? withPlan('Step 2.', 1) : reply('A hint.', []);
+  });
+  teacher.onChanged = (state) => kept.push(state);
+
+  await teacher.start(GOAL);
+  assert.deepEqual(chat.plans, [undefined, { steps: STEPS, done: 0 }], 'nothing is shown until the instructor lays them out');
+
+  await teacher.nextStep();
+  await teacher.hint();
+  assert.deepEqual(teacher.project, { steps: STEPS, done: 1 }, 'a reply that brings no plan leaves the steps as they were');
+  assert.deepEqual(kept.at(-1)?.plan, { steps: STEPS, done: 1 }, 'and they are saved with the lesson');
+
+  teacher.end();
+  assert.equal(teacher.project, undefined);
+  assert.deepEqual(chat.plans.at(-1), undefined, 'and gone when the lesson ends');
+});
+
+test('a reply that comes without the block that marks the places has it asked for on its own, and its words stand', async () => {
+  const requests: ChatMessage[][] = [];
+  let replies = 0;
+  const { teacher, chat } = harness(async (messages) => {
+    requests.push(messages);
+    replies += 1;
+    return replies === 1
+      ? 'Step 2: replace the call at the end.'
+      : reply('', [{ kind: 'task', title: 'for i in range(10):', body: 'Under the call.', spots: [{ file: 'sample/todo.js', text: 'saveTodos(todos);', where: 'below' }] }]);
+  });
+  await teacher.start(GOAL);
+  assert.equal(requests.length, 2, 'asked again for the block alone');
+  assert.match(textOf(requests[1].at(-1)?.content ?? ''), /had no `brain` block at its end/);
+  assert.equal(textOf(requests[1].at(-2)?.content ?? ''), 'Step 2: replace the call at the end.', 'the reply is sent back to be marked');
+  assert.equal(textOf(requests[1].at(-3)?.content ?? ''), `This is what I want to build: ${GOAL}.`, 'after the words that were answered');
+  assert.equal(chat.ends[0]?.text, 'Step 2: replace the call at the end.', 'the words are shown as they came');
+  assert.equal(chat.ends[0]?.hints[0]?.line, 7, 'the line the new step is about is marked: the last line, since the new line goes under it');
+  assert.ok(chat.statusTexts.includes('Marking the places in your code'), 'the learner is told why there is a wait');
+  assert.equal(teacher.lastReply, 'Step 2: replace the call at the end.');
+});
+
+test('the step in hand follows the step the reply announces, and never goes back', async () => {
+  let replies = 0;
+  const { teacher } = harness(async () => {
+    replies += 1;
+    return replies === 1
+      ? `${'## Step 1: Create the file'}\n\n\`\`\`brain\n${JSON.stringify({ hints: [], plan: { steps: ['Create the file', 'Print one line', 'Make it repeat'], done: 0 } })}\n\`\`\``
+      : 'All good.\n\n## Step 2: Print one line';
+  });
+  await teacher.start(GOAL);
+  await teacher.nextStep();
+  assert.deepEqual(teacher.project, { steps: ['Create the file', 'Print one line', 'Make it repeat'], done: 1 }, 'the reply says Step 2, so one step is done');
 });
 
 /** A picture of the learner's page, as taking one gives it. */
@@ -326,7 +436,7 @@ test('the learner\'s page is shown to the model with its words, and not again un
   const first = parts(requests[0].at(-1)?.content);
   assert.match(first.words, /<picture of their page>\nThe attached picture is the learner's page, index\.html, as a browser shows it the moment it opens\.\n<\/picture of their page>\n\n<files>/);
   assert.deepEqual(first.pictures, [pagePart]);
-  assert.deepEqual(chat.statusTexts, ['', 'Looking at your work', '', 'Watching for your edits'], 'the learner is told what is happening');
+  assert.deepEqual(chat.statusTexts, ['', 'Looking at your work', '', ''], 'the learner is told what is happening, and nothing is said when there is nothing to say');
   assert.equal(chat.ends[0].state, 'done');
 
   await teacher.nextStep();
@@ -390,7 +500,7 @@ test('a model that cannot see is asked again without the picture, told about onc
   assert.match(again, /<files>/);
   assert.doesNotMatch(again, /<picture/, 'nothing about pictures the second time');
   assert.equal(chat.notes.length, 1);
-  assert.match(chat.notes[0], /^This model does not take pictures, so the instructor goes by your code alone\./);
+  assert.match(chat.notes[0], /^This model cannot look at pictures, so the instructor goes by your code and what the program printed\./);
   assert.deepEqual(chat.ends.map((end) => end.state), ['done'], 'the reply arrived, and only one was begun');
   assert.equal(teacher.showsPicturesToModel, false);
 
@@ -493,20 +603,27 @@ test('once the instructor has said how to run the work, a check runs it first, s
   // Until the instructor has said how, there is nothing to run: the first look runs nothing.
   await teacher.check();
   assert.equal(ranWith.length, 0);
-  assert.doesNotMatch(textOf(requests[0].at(-1)?.content ?? ''), /<run>/);
+  assert.doesNotMatch(textOf(requests[0].at(-1)?.content ?? ''), /<run>\nBrain ran/, 'nothing about a run reaches the model');
   assert.deepEqual(teacher.howToRun, RUN);
 
   await teacher.check();
   assert.deepEqual(ranWith, [RUN], 'the way the instructor last said');
   assert.deepEqual(chat.runs, [{ steps: [{ command: 'snake.exe', stopped: true }], output: 'Score: 1' }], 'the learner sees what was run');
-  assert.deepEqual(chat.statusTexts.slice(-3), ['', 'Running your program', 'Watching for your edits'], 'the learner is told what is happening at each moment');
+  assert.deepEqual(chat.statusTexts.slice(-3), ['', 'Running your program', ''], 'the learner is told what is happening at each moment');
   const words = textOf(requests[1].at(-1)?.content ?? '');
   assert.match(words, /<run>\n[\s\S]*\$ snake\.exe\nScore: 1\n\(stopped on purpose[\s\S]*\+--\+\n\|::\|\n\+--\+\n```\n<\/run>/, 'and the instructor is told what came of it');
+
+  // A look after an edit runs it too, so that there is one reply about what the program really did.
+  await teacher.reviewAutomatically('The learner edited sample/todo.js since your last reply.');
+  assert.equal(ranWith.length, 2, 'the program was run before the look');
+  assert.match(textOf(requests[2].at(-1)?.content ?? ''), /edited sample\/todo\.js[\s\S]*<run>/, 'and the instructor is told both');
+  assert.match(textOf(wordsForAnEdit(['a.js', 'b.js'])), /The learner edited a\.js, b\.js since your last reply\./);
+  assert.match(wordsForAnEdit(['a.js']), /in the middle of a step: if so, say what is done so far and what is left, without calling the unfinished part a mistake/);
 
   // Asking for the next step, or saying something, does not run anything.
   await teacher.nextStep();
   await teacher.say('why?');
-  assert.equal(ranWith.length, 1);
+  assert.equal(ranWith.length, 2);
 });
 
 test('nothing is run when the learner switched that off, when the run could not be made, or when a saved one would do harm', async () => {

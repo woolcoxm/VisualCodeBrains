@@ -6,6 +6,7 @@ import type { Lesson, ResolvedHint } from './contract/types';
 import { FocusPanel } from './display/focusPanel';
 import type { PanelGeometry } from './display/focusPanel';
 import { HintPins } from './display/pins';
+import { toLines } from './instructor/context';
 import type { PinSummary } from './instructor/prompt';
 
 export { hintIdFrom } from './display/noteContext';
@@ -32,6 +33,8 @@ export class Brain implements vscode.Disposable {
   private readonly home: vscode.Uri;
   private readonly lines = new Map<string, string[]>();
   private readonly uris = new Map<string, vscode.Uri>();
+  /** What the line of each hint's change held when the hint first arrived, so that a line written on since is known for one. */
+  private readonly arrived = new Map<string, string>();
   private lesson: Lesson = NO_LESSON;
   private resolved: ResolvedHint[] = [];
   private lost: ResolvedLesson['lost'] = [];
@@ -74,6 +77,7 @@ export class Brain implements vscode.Disposable {
     this.showing = false;
     this.resolved = [];
     this.lost = [];
+    this.arrived.clear();
     this.pins.clear();
     vscode.window.setStatusBarMessage('Brain: hints cleared.', 4000);
   }
@@ -95,7 +99,7 @@ export class Brain implements vscode.Disposable {
     }
     const pick = await vscode.window.showQuickPick(
       this.resolved.map((hint) => ({
-        label: `${KINDS[hint.kind].icon} ${hint.title}`,
+        label: hint.title,
         description: KINDS[hint.kind].label,
         hint,
       })),
@@ -185,24 +189,36 @@ export class Brain implements vscode.Disposable {
         continue;
       }
       this.uris.set(file, uri);
-      this.lines.set(file, (await vscode.workspace.openTextDocument(uri)).getText().split(/\r\n|\r|\n/));
+      this.lines.set(file, toLines((await vscode.workspace.openTextDocument(uri)).getText()));
     }
-    const result = resolveLesson(this.lesson, (file) => this.lines.get(file));
+    const result = resolveLesson(this.lesson, (file) => this.lines.get(file), (id) => this.arrived.get(id));
     this.resolved = result.hints;
     this.lost = result.lost;
+    for (const hint of this.resolved) {
+      // Only the first look at a hint is remembered: every later one is compared with it.
+      if (!this.arrived.has(hint.id)) {
+        this.arrived.set(hint.id, hint.held);
+      }
+    }
+    const inLesson = new Set(this.lesson.hints.map((spec) => spec.id));
+    for (const id of this.arrived.keys()) {
+      if (!inLesson.has(id)) {
+        this.arrived.delete(id);
+      }
+    }
     for (const { id, reason } of this.lost) {
       console.warn(`Brain: hint "${id}" is off the screen: ${reason}`);
     }
-    this.pins.set(this.resolved, (file) => this.uris.get(file));
+    this.pins.set(this.resolved, (file) => this.uris.get(file), (file) => this.lines.get(file), (id) => this.arrived.get(id));
     FocusPanel.refresh(this.resolved, (file) => this.lines.get(file));
   }
 
   private summary(): string {
     const pinned = this.resolved.length;
     const lost = this.lost.length;
-    const parts = [`Brain: ${pinned} hint${pinned === 1 ? '' : 's'} pinned`];
+    const parts = [`Brain: ${pinned} hint${pinned === 1 ? '' : 's'} on screen`];
     if (lost > 0) {
-      parts.push(`${lost} no longer fit${lost === 1 ? 's' : ''} the code`);
+      parts.push(`${lost} waiting for ${lost === 1 ? 'its file or line' : 'their files or lines'}`);
     }
     return `${parts.join(', ')}. Hover a marked line and choose "Show me".`;
   }

@@ -1,3 +1,6 @@
+import type { Plan } from '../contract/plan';
+import { readPlan } from '../contract/plan';
+import { whereOf } from '../contract/resolve';
 import type { ArrowRef, HintKind, HintSpec, SpotRef } from '../contract/types';
 
 const KINDS: readonly HintKind[] = ['task', 'explain', 'bug', 'better-way', 'security', 'design'];
@@ -18,8 +21,12 @@ export interface Reply {
   hints: HintSpec[];
   /** How to build and run the work, when the reply says. */
   run?: RunSpec;
+  /** The steps of the project and how far the learner has got, when the reply says. */
+  plan?: Plan;
   /** Parts of the reply that did not make sense, for the log. */
   warnings: string[];
+  /** Whether the reply ended with the block at all, read or not. Without it there is nothing to mark. */
+  hadBlock: boolean;
 }
 
 /** The most commands a run may have, and the longest each may be. */
@@ -53,6 +60,7 @@ export function commandProblem(command: string): string | undefined {
     [/\bdd\s+if=|>\s*\/dev\/[sh]d|>\s*\\\\\.\\physicaldrive/i, 'it can wipe a disk'],
     [/\b(sudo|runas|psexec)\b/i, 'it asks for powers the learner did not give'],
     [/\b(curl|wget|iwr|invoke-webrequest)\b[^\n]*\|\s*\w*(ba)?sh\b/i, 'it runs whatever it downloads'],
+    [/\b(pip3?|python[^\n]*-m\s+pip|npm|pnpm|yarn|bun|cargo|apt(-get)?|dnf|yum|pacman|zypper|brew|choco|scoop|winget|gem|nuget)\s+(install|add|i)\b|\bgo\s+(get|install)\b|\bdotnet\s+(tool\s+install|add\s+package)\b/i, 'it installs software'],
     [/\b(powershell|pwsh|cmd)\b[^\n]*-(enc|encodedcommand)\b/i, 'it hides what it does'],
     [/\b(cd|chdir|pushd|set-location)\s+("?\.\.|\/|[a-z]:|~)/i, 'it leaves the project folder'],
     [/>{1,2}\s*("?[a-z]:|~|\.\.[\\/])/i, 'it writes to a file outside the project folder'],
@@ -86,10 +94,13 @@ function toRun(value: unknown, warnings: string[]): RunSpec | undefined {
   };
 }
 
-/** Where the block that carries the hints starts. */
+/**
+ * Where the block that carries the hints starts, and a whole block in a finished reply. The
+ * closing fence is the one at the start of a line: the JSON inside can hold three backticks
+ * itself, when the hint is about a line of a Markdown file, and that is not the end.
+ */
 const BLOCK_START = /```brain[^\S\n]*\r?\n/i;
-/** A hints block in a finished reply. */
-const BLOCK = /```brain[^\S\n]*\r?\n([\s\S]*?)```/gi;
+const BLOCK = /```brain[^\S\n]*\r?\n([\s\S]*?)\r?\n```/gi;
 /** JSON hints with no block around them. */
 const LOOSE = /\{\s*"hints"\s*:/;
 
@@ -107,7 +118,7 @@ interface Block {
  * block that carries the hints.
  */
 export function visibleText(replySoFar: string): string {
-  return (replySoFar.split(BLOCK_START)[0] ?? '').replace(/\n?```[a-z]*$/i, '').trimEnd();
+  return (replySoFar.split(BLOCK_START)[0] ?? '').replace(/\r?\n?```[a-z]*$/i, '').trimEnd();
 }
 
 /** Takes a finished reply apart into the explanation and the hints it carries. */
@@ -127,7 +138,7 @@ export function parseReply(raw: string, firstHintId = 1): Reply {
     }
   }
   if (blocks.length === 0) {
-    return { text: raw.trim(), hints: [], warnings };
+    return { text: raw.trim(), hints: [], warnings, hadBlock: false };
   }
 
   const last = blocks[blocks.length - 1];
@@ -137,12 +148,12 @@ export function parseReply(raw: string, firstHintId = 1): Reply {
     parsed = JSON.parse(last.json);
   } catch {
     warnings.push(`The hints block could not be read as JSON: ${last.json.slice(0, 200)}`);
-    return { text, hints: [], warnings };
+    return { text, hints: [], warnings, hadBlock: true };
   }
   const list = (parsed as { hints?: unknown }).hints;
   if (!Array.isArray(list)) {
     warnings.push('The hints block has no list of hints.');
-    return { text, hints: [], warnings };
+    return { text, hints: [], warnings, hadBlock: true };
   }
   const hints: HintSpec[] = [];
   for (const item of list) {
@@ -154,7 +165,7 @@ export function parseReply(raw: string, firstHintId = 1): Reply {
   // The run belongs at the top of the block, beside the hints. A model sometimes puts it inside one of the hints, and it means the same.
   const run = (parsed as { run?: unknown }).run
     ?? list.map((item) => (typeof item === 'object' && item !== null ? (item as { run?: unknown }).run : undefined)).find((value) => value !== undefined);
-  return { text, hints, run: toRun(run, warnings), warnings };
+  return { text, hints, run: toRun(run, warnings), plan: readPlan((parsed as { plan?: unknown }).plan), warnings, hadBlock: true };
 }
 
 function toHint(item: unknown, id: string, warnings: string[]): HintSpec | undefined {
@@ -191,11 +202,20 @@ function toSpot(item: unknown): SpotRef | undefined {
   const spot: SpotRef = { file, text: words(record.text) ?? '' };
   const token = words(record.token);
   const tag = words(record.tag);
+  const say = words(record.say);
   if (token) {
     spot.token = token;
   }
   if (tag) {
     spot.tag = tag;
+  }
+  if (say) {
+    spot.say = say;
+  }
+  // How the change sits against the line: on it, a new line above it, under it, or a new file.
+  const where = whereOf(record.where);
+  if (where) {
+    spot.where = where;
   }
   // The line the instructor says it means, which settles it when the same words are on more than one line.
   if (typeof record.line === 'number' && Number.isInteger(record.line) && record.line > 0) {

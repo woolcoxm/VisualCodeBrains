@@ -10,10 +10,15 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
 
 (() => {
   type Incoming =
-    | { type: 'item'; html: string }
+    | { type: 'item'; html: string; before?: string }
     | { type: 'clear' }
     | { type: 'status'; state: string; text: string }
-    | { type: 'setup'; goal: string };
+    /** Says what is being built, and whether a lesson is under way: until it is, there is no step to go on from or to be stuck on. */
+    | { type: 'setup'; goal: string; started?: boolean }
+    /** The steps of the project, as drawn by the extension. */
+    | { type: 'plan'; html: string }
+    /** Names the button that asks for a hint, by how many hints the learner has had on this step. */
+    | { type: 'hint'; label: string; level: number };
 
   interface Outgoing {
     type: string;
@@ -30,6 +35,12 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
   const attachment = must(document.getElementById('attachment'));
   const attachmentPicture = must(document.getElementById('attachment-picture')) as HTMLImageElement;
   const pictureFile = must(document.getElementById('picture-file')) as HTMLInputElement;
+  const project = must(document.getElementById('project'));
+  const hintButton = must(document.querySelector<HTMLButtonElement>('[data-action="hint"]'));
+  const nextButton = must(document.querySelector<HTMLButtonElement>('[data-action="next"]'));
+
+  /** Whether a lesson is under way. Until it is, the buttons that depend on a step cannot do anything. */
+  let started = false;
 
   /** A picture waiting to be sent with the next words, as its own address. */
   let pendingPicture: string | undefined;
@@ -51,12 +62,19 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
     }
   }
 
+  /** Whether the learner is at the end of the conversation, where the newest words are. */
+  function atEndOfThread(): boolean {
+    return thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60;
+  }
+
   /**
    * Puts a message on screen. A message that is already on screen (a reply while it is
    * still arriving) is changed where it stands. Swapping in a new element each time made
-   * it play its fade-in over and over, which looked like blinking.
+   * it play its fade-in over and over, which looked like blinking. A new message goes above
+   * the one it is named to come before, when that one is on screen: the program is run
+   * before the instructor's words about it, and its account is shown in that order.
    */
-  function show(html: string): void {
+  function show(html: string, before?: string): void {
     const template = document.createElement('template');
     template.innerHTML = html.trim();
     const next = template.content.firstElementChild;
@@ -64,7 +82,7 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
       return;
     }
     // Only follow the conversation down when the learner is already at its end.
-    const atEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60;
+    const atEnd = atEndOfThread();
     const id = next.dataset.id;
     const current = id ? thread.querySelector<HTMLElement>(`[data-id="${id}"]`) : null;
     if (current) {
@@ -74,7 +92,7 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
       }
       current.replaceChildren(...next.childNodes);
     } else {
-      thread.appendChild(next);
+      thread.insertBefore(next, before ? thread.querySelector(`[data-id="${before}"]`) : null);
     }
     if (atEnd) {
       thread.scrollTop = thread.scrollHeight;
@@ -89,11 +107,17 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
     statusText.textContent = text;
     must(document.querySelector<HTMLElement>('[data-action="configure"]')).hidden = state !== 'unconfigured';
     must(document.querySelector<HTMLElement>('[data-action="stop"]')).hidden = state !== 'thinking';
-    for (const button of document.querySelectorAll<HTMLButtonElement>(
-      '[data-action="check"], [data-action="next"], [data-action="hint"], [data-action="send"]',
-    )) {
-      button.disabled = state === 'thinking';
+    const thinking = state === 'thinking';
+    hintButton.disabled = thinking || !started;
+    nextButton.disabled = thinking || !started;
+    for (const button of document.querySelectorAll<HTMLButtonElement>('[data-action="check"], [data-action="send"]')) {
+      button.disabled = thinking;
     }
+  }
+
+  function setHint(label: string, level: number): void {
+    hintButton.textContent = label;
+    hintButton.dataset.level = String(level);
   }
 
   /**
@@ -198,7 +222,7 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
   window.addEventListener('message', (event) => {
     const message = event.data as Incoming;
     if (message.type === 'item') {
-      show(message.html);
+      show(message.html, message.before);
     } else if (message.type === 'clear') {
       thread.replaceChildren();
     } else if (message.type === 'status') {
@@ -206,6 +230,19 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
     } else if (message.type === 'setup') {
       goal.textContent = message.goal;
       goal.title = message.goal;
+      started = message.started === true;
+      setStatus(statusLine.dataset.state ?? 'idle', statusText.textContent ?? '');
+    } else if (message.type === 'plan') {
+      // The steps sit above the conversation, so when they change, its end moves. The
+      // learner who was reading the end stays at the end.
+      const atEnd = atEndOfThread();
+      project.innerHTML = message.html;
+      project.hidden = message.html === '';
+      if (atEnd) {
+        thread.scrollTop = thread.scrollHeight;
+      }
+    } else if (message.type === 'hint') {
+      setHint(message.label, message.level);
     }
   });
 

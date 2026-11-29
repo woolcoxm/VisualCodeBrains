@@ -1,4 +1,8 @@
-import type { ChatItem, HintCard } from '../../contract/chat';import { KINDS } from '../../contract/kinds';
+import type { Plan } from '../../contract/plan';
+import { progressOf } from '../../contract/plan';
+import type { ChatItem, HintCard } from '../../contract/chat';
+import { KINDS } from '../../contract/kinds';
+import { isToDo } from '../../contract/place';
 import { escapeHtml } from '../highlight';
 import { inlineMarkdown, paragraphs } from '../markdown';
 import { PREVIEW_THEME } from '../previewTheme';
@@ -11,6 +15,13 @@ export interface ChatPageOptions {
   nonce?: string;
   /** Defines the theme variables that VS Code would normally provide. For previewing in a browser. */
   previewTheme?: 'dark' | 'light';
+}
+
+/** What the button that asks for a hint is called, by how many hints the learner has had on the step in hand. */
+export const HINT_BUTTONS = ['I need a hint', 'A clearer hint', 'Tell me exactly what to change'] as const;
+
+export function hintButton(level: number): string {
+  return HINT_BUTTONS[Math.min(Math.max(level, 0), HINT_BUTTONS.length - 1)];
 }
 
 /** The whole chat panel as one self-contained page. Messages arrive afterwards. */
@@ -39,13 +50,14 @@ export function renderChatPage(options: ChatPageOptions): string {
     '<span id="status-text"></span>',
     '<button class="link" data-action="configure" hidden>Choose the model</button>',
     '</div>',
+    '<section class="project" id="project" hidden></section>',
     '</header>',
     '<main class="thread" id="thread" aria-live="polite"></main>',
     '<footer class="composer">',
     '<div class="actions">',
     '<button class="btn" data-action="check">Check my work</button>',
-    '<button class="btn" data-action="next">Next step</button>',
-    '<button class="btn" data-action="hint">Bigger hint</button>',
+    '<button class="btn" data-action="next" disabled>Next step</button>',
+    `<button class="btn hint" data-action="hint" disabled>${HINT_BUTTONS[0]}</button>`,
     '<button class="btn stop" data-action="stop" hidden>Stop</button>',
     '</div>',
     '<div class="attachment" id="attachment" hidden>',
@@ -54,7 +66,7 @@ export function renderChatPage(options: ChatPageOptions): string {
     '</div>',
     '<div class="box">',
     `<button class="clip" data-action="pick" title="Send a picture: paste one, drop one here, or choose a file">${CLIP}</button>`,
-    '<textarea id="input" rows="1" placeholder="Ask something, or say what to do next"></textarea>',
+    '<textarea id="input" rows="1" placeholder="Type what you want to build, then press Enter"></textarea>',
     '<button class="send" data-action="send" title="Send (Enter; Shift+Enter for a new line)">Send</button>',
     '<input id="picture-file" type="file" accept="image/*" hidden>',
     '</div>',
@@ -66,6 +78,29 @@ export function renderChatPage(options: ChatPageOptions): string {
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+/** The steps of the project and how far the learner has got, as a list to work through. */
+export function renderPlan(plan: Plan | undefined): string {
+  if (!plan) {
+    return '';
+  }
+  /** How many finished steps are shown before the step in hand, and how many coming ones after it. */
+  const BEFORE = 2;
+  const AFTER = 4;
+  const from = Math.max(0, plan.done - BEFORE);
+  const to = Math.min(plan.steps.length, plan.done + 1 + AFTER);
+  const earlier = from > 0 ? `<li class="more">${from} step${from === 1 ? '' : 's'} done before these</li>` : '';
+  const later = plan.steps.length - to > 0 ? `<li class="more">${plan.steps.length - to} more step${plan.steps.length - to === 1 ? '' : 's'} after this</li>` : '';
+  const rows = plan.steps.slice(from, to).map((step, index) => {
+    const number = from + index;
+    const state = number < plan.done ? 'done' : number === plan.done ? 'now' : 'later';
+    return `<li class="${state}"><span class="mark">${state === 'done' ? '&#10003;' : state === 'now' ? '&#9679;' : '&#9675;'}</span>${escapeHtml(step)}</li>`;
+  });
+  const finished = plan.done >= plan.steps.length;
+  return '<div class="project-head"><b>Your project</b><span class="quiet">' +
+    (finished ? 'Finished' : progressOf(plan)) + '</span></div>' +
+    `<ul class="steps">${earlier}${rows.join('')}${later}</ul>`;
 }
 
 /** One message as a whole element. Sending it again with the same id replaces the earlier one. */
@@ -87,24 +122,39 @@ export function renderChatItem(item: ChatItem): string {
         : item.state === 'stopped'
           ? '<div class="problem quiet">Stopped. Your work is safe: nothing was written.</div>'
           : '';
+      // Brain's own words, under every reply that asks for something to be done: what to press when it is done, and when stuck.
+      // An instructor that has just said to press Check my work is not repeated.
+      const saidIt = /check my work/i.test(item.text.trim().slice(-240));
+      const next = item.state === 'done' && item.hints.some(isToDo)
+        ? saidIt
+          ? '<div class="what-next">Stuck? Press <b>I need a hint</b>.</div>'
+          : '<div class="what-next">When you have done this, press <b>Check my work</b>. Stuck? Press <b>I need a hint</b>.</div>'
+        : '';
       return `<article class="msg teacher" data-id="${item.id}" data-state="${item.state}">` +
-        `${thoughtOf(item)}${text}${item.hints.map(renderCard).join('')}${problem}</article>`;
+        `${thoughtOf(item)}${text}${item.hints.map(renderCard).join('')}${next}${problem}</article>`;
     }
     case 'run':
       return renderRun(item);
   }
 }
 
+/** How a command ended, in plain words. */
+function ended(step: { exitCode?: number; stopped?: boolean }): string {
+  if (step.stopped) {
+    return 'stopped after a few seconds, as planned';
+  }
+  if (step.exitCode === 0) {
+    return 'ran without an error';
+  }
+  return step.exitCode === undefined ? 'did not say how it ended' : `stopped with an error (code ${step.exitCode})`;
+}
+
 /** A run of the program as it happened: each command and how it ended, then the last of what was printed. */
 function renderRun(run: Extract<ChatItem, { kind: 'run' }>): string {
-  const steps = run.steps.map((step) => {
-    const how = step.stopped
-      ? 'stopped after a few seconds'
-      : step.exitCode === undefined ? 'did not say how it ended' : `ended with code ${step.exitCode}`;
-    return `<div class="run-step"><code>${escapeHtml(step.command)}</code><span class="how">${how}</span></div>`;
-  }).join('');
+  const steps = run.steps.map((step) =>
+    `<div class="run-step"><code>${escapeHtml(step.command)}</code><span class="how">${ended(step)}</span></div>`).join('');
   return `<article class="msg run" data-id="${run.id}">` +
-    '<div class="run-head"><b>Ran your program to look at it</b><span class="quiet">nothing was changed</span></div>' +
+    `<div class="run-head"><b>Ran your program to look at it</b><span class="quiet">${run.saved ? 'your open files were saved first; nothing else was changed' : 'nothing was changed'}</span></div>` +
     `${steps}${run.output ? `<pre class="run-output">${escapeHtml(run.output)}</pre>` : ''}` +
     `${run.problem ? `<div class="problem">${escapeHtml(run.problem)}</div>` : ''}</article>`;
 }
@@ -176,7 +226,9 @@ function blocks(text: string): string {
         return `<p>${inlineMarkdown(block).replace(/\n/g, '<br>')}</p>`;
       }
       const items = lines.map((line) => `<li>${inlineMarkdown(line.replace(/^\s*(?:\d+[.)]|[-*])\s/, ''))}</li>`).join('');
-      return ordered ? `<ol>${items}</ol>` : `<ul>${items}</ul>`;
+      // A list carries on with the numbers its items were written with: one that a blank line broke in two does not start again at 1.
+      const first = ordered ? Number(/^\s*(\d+)/.exec(lines[0])?.[1]) : 1;
+      return ordered ? `<ol${Number.isFinite(first) && first > 1 ? ` start="${first}"` : ''}>${items}</ol>` : `<ul>${items}</ul>`;
     })
     .join('');
 }
@@ -191,16 +243,25 @@ function pictureIn(address: string | undefined): string {
 /** The paperclip by the box, for sending a picture. */
 const CLIP = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4 6.5v5a3 3 0 0 0 6 0V4a2 2 0 1 0-4 0v7a1 1 0 0 0 2 0V6.5h1V11a2 2 0 0 1-4 0V4a3 3 0 0 1 6 0v7.5a4 4 0 0 1-8 0v-5H4z"/></svg>';
 
+/** The file a hint is in, named shortly for its card: the line is said by the link that goes to it. */
+function placeOf(card: HintCard): string {
+  return escapeHtml(card.file.split('/').pop() ?? card.file);
+}
+
 function renderCard(card: HintCard): string {
   const kind = KINDS[card.kind];
-  const pinned = card.line !== undefined;
+  const placed = card.line !== undefined;
   const actions = [
-    pinned ? `<button class="link" data-action="open" data-file="${escapeHtml(card.file)}" data-line="${card.line}">${escapeHtml(card.file)}:${card.line}</button>` : '',
-    pinned ? `<button class="link" data-action="focus" data-hint="${escapeHtml(card.id)}">Show me</button>` : '',
+    placed ? `<button class="link" data-action="open" data-file="${escapeHtml(card.file)}" data-line="${card.line}">Go to line ${card.line}</button>` : '',
+    placed ? `<button class="link" data-action="focus" data-hint="${escapeHtml(card.id)}">Show me</button>` : '',
   ].filter(Boolean).join('');
   return `<div class="card" data-kind="${card.kind}">` +
-    `<div class="card-head"><span class="badge">${kind.icon} ${kind.label}</span><span class="card-title">${escapeHtml(card.title)}</span></div>` +
+    `<div class="card-head"><span class="card-kind">${kind.label}</span>${placed ? `<span class="card-place" title="${escapeHtml(card.file)}">${placeOf(card)}</span>` : ''}</div>` +
+    `<div class="card-title">${escapeHtml(card.title)}</div>` +
     (card.body ? `<div class="card-body">${paragraphs(card.body)}</div>` : '') +
+    // How to make a file is said by Brain only when the instructor has not said it in so many words.
+    (card.newFile && !/explorer|new file/i.test(card.body) ? `<div class="card-wait">To make a new file: at the top of the bar on the left, click the Explorer icon (two sheets of paper), then choose <b>New File...</b>, type the name and press Enter. The hint appears inside the file once it is there.</div>` : '') +
+    (card.newFile && /explorer|new file/i.test(card.body) ? '<div class="card-wait">The hint appears inside the file once it is there.</div>' : '') +
     (card.reason ? `<div class="card-wait">${escapeHtml(card.reason)}</div>` : '') +
     (actions ? `<div class="card-actions">${actions}</div>` : '') +
     '</div>';

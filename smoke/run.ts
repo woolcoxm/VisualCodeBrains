@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { ChatItem } from '../src/contract/chat';
+import type { Lesson } from '../src/contract/types';
 import type { Instructor } from '../src/extension';
 import { SAMPLE_FILE, sampleLesson } from '../src/instructor/sampleLesson';
 import { msvcEnvironment } from '../src/instructor/toolchain';
@@ -110,6 +111,16 @@ async function setAutomaticLooks(on: boolean): Promise<void> {
 /** The start of what the instructor said, so that a real model's words can be read in the report. */
 function indented(text: string): string {
   return text.trim().split('\n').slice(0, 14).map((line) => `      ${line.slice(0, 160)}`).join('\n');
+}
+
+/** With BRAIN_PICTURES=1, a picture of the window is taken at a few points, so that what is drawn can be looked at afterwards. */
+async function picture(name: string): Promise<void> {
+  if (process.env.BRAIN_PICTURES !== '1' || process.platform !== 'win32') {
+    return;
+  }
+  await new Promise<void>((resolve) => execFile('powershell.exe',
+    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, '..', '..', 'smoke', 'picture.ps1'), path.join(path.dirname(RESULT_FILE), name)],
+    { windowsHide: true }, () => resolve()));
 }
 
 export async function run(): Promise<void> {
@@ -229,6 +240,44 @@ export async function run(): Promise<void> {
       expect(app.brain.pinned.some((candidate) => candidate.id === 'shorter-not-done'), 'the hint did not come back after undo');
     });
 
+    await check('a hint for a new line marks the empty line it goes on, and stays on that line once the learner types on it', async (app) => {
+      const place = (id: string, text: string, where: 'above' | 'below'): Lesson['hints'][number] =>
+        ({ id, kind: 'task', title: 'const next = 1;', body: 'Somewhere near.', spots: [{ file: SAMPLE_FILE, text, where }] });
+      await app.brain.pin({ title: 'Places', hints: [
+        place('under', 'const fs = require("fs");', 'below'),
+        place('over', 'const FILE = "todos.json";', 'above'),
+        place('front', '  return JSON.parse(raw);', 'below'),
+        place('end', 'printTodos(todos);', 'below'),
+      ] });
+      let placed = app.brain.pinned.map((hint) => `${hint.id}:${hint.markerLine}`);
+      // The editor counts the empty line after the last line break, so the last line of this file is line 56.
+      expect(placed.join(' ') === 'under:7 over:7 front:16 end:56', `marked lines: ${placed.join(' ')}`);
+      await picture('smoke-places.png');
+      // The learner types on the empty line under the first one: the marker stays on that line, and does not jump back to the line above.
+      await sampleEditor().edit((builder) => builder.insert(new vscode.Position(6, 0), '// typed by the smoke test'));
+      await pause(SETTLE_MS);
+      placed = app.brain.pinned.map((hint) => `${hint.id}:${hint.markerLine}`);
+      expect(placed.join(' ') === 'under:7 over:7 front:16 end:56', `marked lines after typing: ${placed.join(' ')}`);
+      await picture('smoke-typed.png');
+      await undoLastEdit();
+      await pause(SETTLE_MS);
+      placed = app.brain.pinned.map((hint) => `${hint.id}:${hint.markerLine}`);
+      expect(placed.join(' ') === 'under:7 over:7 front:16 end:56', `marked lines after undo: ${placed.join(' ')}`);
+      await app.brain.openLesson(sampleLesson);
+    });
+
+    await check('a hint pinned where the last one was, twice in a row, is still on screen a moment later', async (app) => {
+      const onLine = (id: string): Lesson => ({ title: 'Twice', hints: [{ id, kind: 'task', title: 'On the same line', body: '...', spots: [{ file: SAMPLE_FILE, text: 'function loadTodos() {' }] }] });
+      await app.brain.pin(onLine('first'));
+      await pause(SETTLE_MS);
+      await app.brain.pin(onLine('second'));
+      await pause(2500);
+      expect(app.brain.pinned.map((hint) => `${hint.id}:${hint.markerLine}`).join(' ') === 'second:10',
+        `on screen: ${app.brain.pinned.map((hint) => `${hint.id}:${hint.markerLine}`).join(' ')}`);
+      await picture('smoke-twice.png');
+      await app.brain.openLesson(sampleLesson);
+    });
+
     await check('the chat panel opens and shows how to start', async (app) => {
       await app.chat.reveal();
       const drawn = await until(() => (app.chat.lastReport && app.chat.lastReport.items > 0 ? app.chat.lastReport : undefined),
@@ -329,6 +378,9 @@ async function lessonSteps(check: Check, report: string[], save: (state: string)
     if (!LIVE) {
       expect(pinnedTitles(app) === MOCK_LATER_PINNED, `pinned after the edit: ${pinnedTitles(app)}`);
     }
+    await app.chat.reveal();
+    await pause(1500);
+    await picture('smoke-lesson.png');
     await setAutomaticLooks(false);
     await undoLastEdit();
     return `${app.brain.pinned.length} hint(s) pinned after the edit`;
@@ -338,13 +390,39 @@ async function lessonSteps(check: Check, report: string[], save: (state: string)
     save('RUNNING');
   }
 
-  await check('a button asks the instructor for a reply', async (app) => {
+  await check('a button asks the instructor for a reply, and so does the note under a line', async (app) => {
     const before = app.teacher.turnCount;
     await app.teacher.check();
     await settled(app, before + 1, 'the reply to the button');
     expect(replies(app).at(-1)?.state === 'done', `the reply did not arrive: ${replies(app).at(-1)?.error}`);
     expect(app.chat.conversation.some((item) => item.kind === 'learner' && item.action && item.text === 'Check my work'),
       'the press is not in the conversation');
+    // The note under a marked line offers the same thing as a link, which runs this command.
+    const again = app.teacher.turnCount;
+    await vscode.commands.executeCommand('brain.checkWork');
+    await settled(app, again + 1, 'the reply to the note');
+    expect(replies(app).at(-1)?.state === 'done', `the reply to the note did not arrive: ${replies(app).at(-1)?.error}`);
+  });
+
+  await check('the hint button asks for more with each press', async (app) => {
+    const labels: string[] = [];
+    for (const label of ['I need a hint', 'A clearer hint', 'Tell me exactly what to change', 'Tell me exactly what to change']) {
+      const before = app.teacher.turnCount;
+      await app.teacher.hint();
+      await settled(app, before + 1, 'the reply to the hint');
+      labels.push(app.chat.conversation.filter((item) => item.kind === 'learner').at(-1)?.text ?? '');
+      expect(label === labels.at(-1), `the press was shown as "${labels.at(-1)}"`);
+    }
+    const before = app.teacher.turnCount;
+    await vscode.commands.executeCommand('brain.askHint');
+    await settled(app, before + 1, 'the reply to the note');
+    // Any reply that is not a hint starts the count again.
+    await app.teacher.check();
+    await settled(app, before + 2, 'the reply to the check');
+    await app.teacher.hint();
+    await settled(app, before + 3, 'the reply to the hint');
+    expect(app.chat.conversation.filter((item) => item.kind === 'learner').at(-1)?.text === 'I need a hint', 'the count did not start again');
+    return labels.join(', ');
   });
 
   await check('ending the lesson clears the hints and the conversation', async (app) => {

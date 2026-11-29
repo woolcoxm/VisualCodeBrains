@@ -49,6 +49,8 @@ export interface RunResult {
   window?: Picture;
   /** Why the run stopped early, when it did, or what could not be done. */
   problem?: string;
+  /** The learner's open files were saved before the run, so that the program is the one they see. */
+  saved?: boolean;
 }
 
 /** How the terminal ended, and what it printed. */

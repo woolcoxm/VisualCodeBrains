@@ -156,7 +156,7 @@ export async function askModel(
 
   if (!response.ok) {
     const detail = (await response.text()).replace(/\s+/g, ' ').slice(0, 300);
-    throw new ModelError(`The model service refused the request (${response.status}). ${detail}`, response.status, adviceFor(response.status));
+    throw new ModelError(`The model service refused the request (${response.status}). ${detail}`, response.status, adviceFor(response.status, detail));
   }
   const type = response.headers.get('content-type') ?? '';
   if (type.includes('text/event-stream') && response.body) {
@@ -324,7 +324,11 @@ function dataLines(event: string): string {
     .join('\n');
 }
 
-function adviceFor(status: number): string | undefined {
+/** What services say, each in its own words, when what was sent is more than the model can take in at once. */
+const TOO_LONG = /context.?length|context.?window|too (long|large)|exceeds? the (maximum )?(context|token|input)|maximum context|reduce the length|input is too long|prompt is too long/i;
+
+/** What to do about a refusal, when that is known from its status and what the service said. */
+function adviceFor(status: number, detail = ''): string | undefined {
   if (status === 401 || status === 403) {
     return 'The key was not accepted. Choose the model service again to enter the right key.';
   }
@@ -336,6 +340,9 @@ function adviceFor(status: number): string | undefined {
   }
   if (status >= 500) {
     return 'The service is having trouble of its own. Try again in a minute.';
+  }
+  if (TOO_LONG.test(detail)) {
+    return 'What was sent was too long for this model to take in at once: the conversation and your files have grown past its limit. Choose a model with a longer limit, or end this lesson and start a new one about one smaller part of the project.';
   }
   return 'The service did not like the request. The model name may be wrong for this key.';
 }

@@ -1,4 +1,6 @@
 import { KINDS } from '../contract/kinds';
+import { placeMarker } from '../contract/place';
+import type { Marker } from '../contract/place';
 import type { LineReader } from '../contract/resolve';
 import type { ArrowRef, HintKind, ResolvedHint, Spot } from '../contract/types';
 import { escapeHtml, freshState, langFor, tokenize } from './highlight';
@@ -38,37 +40,45 @@ export interface FocusBlock {
 export interface FocusModel {
   kind: HintKind;
   title: string;
-  /** Markdown. */
+  /** Markdown. The whole instruction for the place. */
   body: string;
   /** The hint's places in the code. A line's `entry` is an index into this. */
   spots: Spot[];
+  /** The line the learner works on, and what is to be done there: the same line the editor marks. */
+  marker: Marker;
+  /** The places the window shows, in a sentence each. */
+  plain: string[];
   blocks: FocusBlock[];
   arrows: ArrowRef[];
 }
 
 /**
- * Works out which lines the popup shows for a hint: every place the hint mentions,
- * with a line of context around each, and everything else left out.
+ * Works out which lines the popup shows for a hint: the line the learner works on, every
+ * other place the hint mentions, with a line of context around each, and the rest left out.
  */
 export function buildFocusModel(hint: ResolvedHint, readLines: LineReader): FocusModel {
+  const marker = placeMarker(hint, readLines(hint.pin.file) ?? []);
   const placed = hint.spots
     .map((spot, index) => ({ spot, index }))
     .filter((entry) => readLines(entry.spot.file) !== undefined);
+  // The line the learner works on comes first, wherever it is in the file, so that it is never left out.
   placed.sort((a, b) =>
     a.spot.file.localeCompare(b.spot.file) || a.spot.line - b.spot.line ||
     (a.spot.column ?? 0) - (b.spot.column ?? 0));
 
-  // Decide the runs of lines first, so that nearby spots end up in the same block.
+  // Every line to be shown, in order, with the line the learner works on among them wherever it is in the file.
+  const wanted = [...placed.map(({ spot }) => ({ file: spot.file, line: spot.line })), { file: hint.pin.file, line: marker.line }]
+    .sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
   const runs: { file: string; from: number; to: number }[] = [];
-  for (const { spot } of placed) {
-    const total = (readLines(spot.file) as string[]).length;
-    const from = Math.max(1, spot.line - CONTEXT_LINES);
-    const to = Math.min(total, spot.endLine + CONTEXT_LINES);
+  for (const { file, line } of wanted) {
+    const total = (readLines(file) as string[]).length;
+    const from = Math.max(1, line - CONTEXT_LINES);
+    const to = Math.min(total, line + CONTEXT_LINES);
     const last = runs[runs.length - 1];
-    if (last && last.file === spot.file && spot.line - last.to <= MAX_GAP) {
+    if (last && last.file === file && line - last.to <= MAX_GAP) {
       last.to = Math.max(last.to, to);
     } else {
-      runs.push({ file: spot.file, from, to });
+      runs.push({ file, from, to });
     }
   }
 
@@ -101,7 +111,8 @@ export function buildFocusModel(hint: ResolvedHint, readLines: LineReader): Focu
             ? { start: starts.spot.column - 1, end: (starts.spot.endColumn ?? starts.spot.column) - 1, html: '<mark class="tok">' }
             : undefined,
         }),
-        tag: starts?.spot.tag,
+        // The line the learner works on says what to do there, the way it does in the editor.
+        tag: run.file === hint.pin.file && ln === marker.line ? marker.label : starts?.spot.tag,
         spot: inside.length > 0 ? inside[0].index : null,
         entry: starts ? starts.index : null,
       });
@@ -109,7 +120,15 @@ export function buildFocusModel(hint: ResolvedHint, readLines: LineReader): Focu
     return block;
   });
 
-  return { kind: hint.kind, title: hint.title, body: hint.body, spots: hint.spots, blocks, arrows: hint.arrows };
+  const anchor = `line ${hint.pin.line} of ${hint.pin.file}`;
+  const plain = [
+    hint.where === 'above' || hint.where === 'below'
+      ? `The new line goes on line ${marker.line}, ${hint.where === 'above' ? 'above' : 'under'} ${anchor}.`
+      : `This is about ${anchor}.`,
+    ...hint.spots.slice(1).flatMap((spot) =>
+      (spot.say ?? spot.tag) ? [`Line ${spot.line} of ${spot.file} (${spot.say ?? spot.tag}).`] : []),
+  ];
+  return { kind: hint.kind, title: hint.title, body: hint.body, spots: hint.spots, marker, plain, blocks, arrows: hint.arrows };
 }
 
 interface RenderOptions {
@@ -201,8 +220,9 @@ export function renderFocusHtml(model: FocusModel, options: FocusHtmlOptions): s
           const entry = line.entry !== null
             ? ` data-spot="${line.entry}" data-col="${model.spots[line.entry].column ?? 1}"`
             : '';
-          const tag = line.tag ? `<span class="tag">&#8592; ${escapeHtml(line.tag)}</span>` : '';
-          return `<div class="ln${line.spot !== null ? ' spot' : ''}" data-ln="${line.ln}"${entry}>` +
+          const work = block.file === model.spots[0]?.file && line.ln === model.marker.line ? ' work' : '';
+          const tag = line.tag ? `<span class="tag">${escapeHtml(line.tag)}</span>` : '';
+          return `<div class="ln${line.spot !== null ? ' spot' : ''}${work}" data-ln="${line.ln}"${entry}>` +
             `<span class="no">${line.ln}</span><span class="chan"></span><span class="tx">${line.html}${tag}</span></div>`;
         })
         .join('\n');
@@ -224,6 +244,7 @@ export function renderFocusHtml(model: FocusModel, options: FocusHtmlOptions): s
   const csp = options.nonce
     ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${options.nonce}'; script-src 'nonce-${options.nonce}';">`
     : '';
+  const file = model.spots[0]?.file ?? '';
   return [
     '<!DOCTYPE html>',
     '<html lang="en">',
@@ -236,11 +257,15 @@ export function renderFocusHtml(model: FocusModel, options: FocusHtmlOptions): s
     `<body${bodyClass}>`,
     '<div class="focus">',
     '<header class="focus-header">',
-    `<span class="badge">${kind.icon} ${kind.label}</span>`,
+    `<span class="kind"><i class="dot"></i>${kind.label}</span>`,
     `<span class="focus-title">${escapeHtml(model.title)}</span>`,
-    '<button class="btn popout" title="Open this popup in a window of its own">Pop out</button>',
+    '<button class="btn popout" title="Open this window on its own, beside your code">Open in a window of its own</button>',
     '</header>',
-    `<div class="focus-body">${renderMarkdown(model.body)}</div>`,
+    '<div class="columns">',
+    `<section class="column"><h3>In plain words</h3>${model.plain.map((text) => `<p>${escapeHtml(text)}</p>`).join('')}</section>`,
+    `<section class="column"><h3>What to do</h3>${renderMarkdown(model.body)}` +
+      `<p class="go"><button class="jump" data-file="${escapeHtml(file)}" data-line="${model.marker.line}">Go to line ${model.marker.line}</button></p></section>`,
+    '</div>',
     '<div class="scroll">',
     '<div id="diagram" class="diagram">',
     '<svg id="arrows" class="arrows" aria-hidden="true"></svg>',

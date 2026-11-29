@@ -1,5 +1,7 @@
 import type { ChatPort, HintCard, RunCard, Thinking } from '../contract/chat';
-import type { ResolvedLesson } from '../contract/resolve';
+import { keepPlan, readPlan, withStepInHand } from '../contract/plan';
+import type { Plan } from '../contract/plan';
+import type { LostHint, ResolvedLesson } from '../contract/resolve';
 import type { HintSpec, ResolvedHint } from '../contract/types';
 import type { Snapshot } from './context';
 import { ModelError, refusesPictures, textOf, type ChatMessage, type OnThinking, type Picture } from './model';
@@ -27,8 +29,8 @@ export interface TeacherPorts {
    */
   look?: (snapshot: Snapshot, signal: AbortSignal, run?: RunResult) => Promise<ShownPicture[]>;
   /**
-   * Builds and runs the learner's program when they ask for a look at their work. It
-   * changes no file. Nothing when the learner has switched that off.
+   * Builds and runs the learner's program before their work is looked at. It changes no
+   * file beyond saving what they have typed. Nothing when the learner has switched that off.
    */
   run?: (spec: RunSpec, signal: AbortSignal) => Promise<RunResult | undefined>;
   /** What is installed on the computer to build and run with, as lines for the instructor. */
@@ -45,21 +47,51 @@ export interface LessonState {
   hintsSoFar: number;
   /** How the instructor last said to build and run the work, when it has said. */
   run?: RunSpec;
+  /** The steps of the project, when the instructor has laid them out. */
+  plan?: Plan;
 }
 
-/** One request for a reply. `remember` is what later turns are told the learner said, when that is shorter than `text`. `picture` is a picture they sent with their words. `runIt` builds and runs the program first, when there is a way to. */
-type Turn = { kind: 'say' | 'review'; text: string; remember?: string; picture?: Picture; runIt?: boolean };
+/**
+ * One request for a reply. `remember` is what later turns are told the learner said, when
+ * that is shorter than `text`. `picture` is a picture they sent with it. `runIt` builds
+ * and runs the program first, when there is a way to: the work is then looked at as it
+ * really is. `hint` marks a turn that only asks for a hint, which does not start a new step.
+ */
+type Turn = { kind: 'say' | 'review'; text: string; remember?: string; picture?: Picture; runIt?: boolean; hint?: boolean };
 
 /** The most messages kept from earlier turns. */
 const HISTORY_MESSAGES = 20;
 const MESSAGE_CHARS = 4_000;
 
 const NEXT_STEP = 'I have finished this step. What is the next one?';
-const BIGGER_HINT = 'I am stuck on this step. Give me a more specific hint, but still do not write the code for me.';
-const CHECK = 'The learner asks you to check their work. Look at the files, at anything under <terminal> and <run>, and at any picture. Say what is right so far, then give the next step or the next question.';
-export const FIRST_LOOK = 'The learner has not said what they want to build, and has asked you to check their work. Look at <files> and at any picture. Say in one or two sentences what the code does as it stands and anything that stands out, without writing code. Then ask what they want to build or change.';
-const SAY_THE_GOAL_FIRST = 'Tell me first what you want to build: type it in the box below and press Enter. I will then guide you step by step.';
-const CANNOT_SEE = 'This model does not take pictures, so the instructor goes by your code alone. When something on the page looks wrong to you, tell it what you see.';
+const BLOCK_ONLY = 'Your reply had no `brain` block at its end, so nothing could be marked in the learner\'s code. Send that block now, and nothing else: the JSON with "hints" for each place the step changes, with "plan" and "run". For each hint, "spots"[0] is the line the change hangs on, with its "text" copied from a line that is in the file already (never the new line), and "where" saying whether the change is "on" that line, or a new line "above" or "below" it. The new line\'s own words go in "title".';
+
+/**
+ * How much of a hint the learner asks for, in three presses. The first points the way,
+ * the second says what is the matter, and the third says exactly what to change. The
+ * learner types it all themselves.
+ */
+const HINTS = [
+  {
+    label: 'I need a hint',
+    ask: 'The learner is stuck on the current step and asks for a hint. Point at the place in the code and say what to look for there. Do not say yet what is wrong, and do not write the code.',
+  },
+  {
+    label: 'A clearer hint',
+    ask: 'The learner is still stuck, and asks for a clearer hint. Say in plain words what is wrong or missing, and what should happen instead. Still do not write the lines.',
+  },
+  {
+    label: 'Tell me exactly what to change',
+    ask: 'The learner is completely stuck, and asks you to say exactly what to change. Give the change as numbered steps: which file, which line, what to remove and what to type, one line at a time. The learner types it themselves. Then say what each new line does, and how to check it.',
+  },
+] as const;
+
+const CHECK = 'The learner asks you to check their work. Look at the files, at anything under <run> and <terminal>, and at any picture. Start with what is right, then anything that is wrong and how to fix it, then give the next step.';
+const EDITED = 'The learner edited {files} since your last reply. Look at what changed, at anything under <run> and <terminal>, and at any picture. The learner may be in the middle of a step: if so, say what is done so far and what is left, without calling the unfinished part a mistake. Otherwise start with what is right, then anything that is wrong and how to fix it, then give the next step.';
+export const FIRST_LOOK = 'The learner has not said what they want to build, and has asked you to check their work. Look at <files>, at anything under <run>, and at any picture. Say in one or two sentences what the code does as it stands and anything that stands out, without writing code. Then ask what they want to build or change.';
+export const SAY_THE_GOAL_FIRST = 'First say what you want to build. Type it in the box below and press Enter, and I will guide you through it one small step at a time.';
+export const CANNOT_SEE = 'This model cannot look at pictures, so the instructor goes by your code and what the program printed. If something on the screen looks wrong to you, tell it what you see.';
+export const RESTORED = 'This is where the conversation stood. The hints are not on screen any more: choose **Check my work** and they come back.';
 
 /**
  * The instructor. It runs a lesson: takes what the learner wants to build, asks the model
@@ -79,16 +111,22 @@ export class Teacher {
   private history: ChatMessage[] = [];
   private turns = 0;
   private hintsSoFar = 0;
+  /** How many hints the learner has asked for on the step in hand. */
+  private hintsGiven = 0;
   private running: { generation: number; controller: AbortController } | undefined;
   private queued: Turn[] = [];
   private generation = 0;
   /** False once the model has shown that it cannot take pictures. */
   private showsPictures = true;
-  /** How the instructor last said to build and run the work. It is run when the learner asks for a look. */
+  /** How the instructor last said to build and run the work. It is run before the work is looked at. */
   private lastRun: RunSpec | undefined;
+  /** The steps of the project, as the instructor last laid them out. */
+  private plan: Plan | undefined;
   /** The rules the model is given, with what is on the computer added once it is known. */
   private rules: string = INSTRUCTOR_PROMPT;
   private askingTools: Promise<void> | undefined;
+  private lastReplySeen = '';
+  private lastBlockSeen = '';
 
   constructor(private readonly ports: TeacherPorts) {}
 
@@ -100,6 +138,11 @@ export class Teacher {
   /** How the instructor last said to build and run the work, when it has said. */
   get howToRun(): RunSpec | undefined {
     return this.lastRun;
+  }
+
+  /** The steps of the project, when the instructor has laid them out. */
+  get project(): Plan | undefined {
+    return this.plan;
   }
 
   /** Whether the learner has said what they want to build. */
@@ -122,6 +165,16 @@ export class Teacher {
     return this.turns;
   }
 
+  /** The model's latest reply exactly as it came, for anyone looking into what the model does. */
+  get lastReply(): string {
+    return this.lastReplySeen;
+  }
+
+  /** The block the model sent when it was asked for the block alone, the last time that happened. */
+  get lastBlock(): string {
+    return this.lastBlockSeen;
+  }
+
   /** Starts a lesson from what the learner wants to build, and asks for the first step. `picture` is one they sent with it. */
   start(goal: string, picture?: Picture): Promise<void> {
     const words = goal.trim();
@@ -137,7 +190,7 @@ export class Teacher {
     this.changed();
     return this.run({
       kind: 'say',
-      text: `This is what I want to build: ${words}. Tell me roughly how many steps it will take, then give me the first one.`,
+      text: `This is what I want to build: ${words}. Lay out the steps of the project, then give me the first one.`,
       remember: `This is what I want to build: ${words}.`,
       picture,
     });
@@ -159,7 +212,7 @@ export class Teacher {
       this.ports.chat.setGoal(words);
       return this.run({
         kind: 'say',
-        text: `This is what I want to build: ${words}. Tell me roughly how many steps it will take, then give the next step.`,
+        text: `This is what I want to build: ${words}. Lay out the steps of the project, then give me the next one.`,
         remember: `This is what I want to build: ${words}.`,
         picture,
       });
@@ -171,8 +224,15 @@ export class Teacher {
     return this.askFor('Next step', NEXT_STEP);
   }
 
-  biggerHint(): Promise<void> {
-    return this.askFor('Bigger hint', BIGGER_HINT);
+  /**
+   * Asks for a hint on the step in hand. Each press asks for more than the last, up to
+   * the exact change; the count starts again with each new step.
+   */
+  hint(): Promise<void> {
+    const level = Math.min(this.hintsGiven, HINTS.length - 1);
+    // Past the last press there is no more to say, so the count stops there.
+    this.hintsGiven = level + (this.hintsGiven < HINTS.length - 1 ? 1 : 0);
+    return this.askFor(HINTS[level].label, HINTS[level].ask, true);
   }
 
   /** Looks at the work because the learner asked. Before any goal, that is how a lesson begins. */
@@ -189,16 +249,19 @@ export class Teacher {
       });
     }
     this.ports.chat.learner('Check my work', true);
-    // The program is built and run first, when there is a way to: what it did is half of what there is to see.
     return this.run({ kind: 'review', text: CHECK, runIt: true });
   }
 
-  /** Looks at the work without being asked, after an edit or a command. */
+  /**
+   * Looks at the work without being asked, after an edit or a command. The program is run
+   * first when there is a way to: there is then one reply for each change, and it is about
+   * what the program really did.
+   */
   reviewAutomatically(text: string): Promise<void> {
     if (!this.started) {
       return Promise.resolve();
     }
-    return this.run({ kind: 'review', text });
+    return this.run({ kind: 'review', text, runIt: true });
   }
 
   /** Drops the reply being waited for. The learner can then say something else. */
@@ -217,15 +280,26 @@ export class Teacher {
     this.history = [];
     this.turns = 0;
     this.queued = [];
+    this.hintsGiven = 0;
     this.showsPictures = true;
     this.lastRun = undefined;
+    this.plan = undefined;
     this.ports.chat.reset('');
+    this.ports.chat.plan(undefined);
+    this.ports.chat.hint(0);
     this.ports.chat.status('idle', 'Ready. Type what you want to build');
     this.changed();
   }
 
   save(): LessonState {
-    return { goal: this.goal, history: this.history, turns: this.turns, hintsSoFar: this.hintsSoFar, ...(this.lastRun ? { run: this.lastRun } : {}) };
+    return {
+      goal: this.goal,
+      history: this.history,
+      turns: this.turns,
+      hintsSoFar: this.hintsSoFar,
+      ...(this.lastRun ? { run: this.lastRun } : {}),
+      ...(this.plan ? { plan: this.plan } : {}),
+    };
   }
 
   /** Brings back a saved conversation. The hints are not saved: the learner asks for a look to get them again. */
@@ -240,9 +314,12 @@ export class Teacher {
     this.hintsSoFar = state.hintsSoFar ?? 0;
     // Only a run as it was checked is brought back: the saved state comes from a file.
     this.lastRun = validRun(state.run);
+    this.plan = readPlan(state.plan);
     this.ports.chat.show(this.goal, this.history.map((message) => ({ role: message.role, content: textOf(message.content) })));
-    this.ports.chat.note('This is where the conversation stood. The hints are not on screen any more: choose **Check my work** to get them back.');
-    this.ports.chat.status('idle', 'Watching for your edits');
+    this.ports.chat.plan(this.plan);
+    this.ports.chat.hint(0);
+    this.ports.chat.note(RESTORED);
+    this.ports.chat.status('idle');
   }
 
   /** Forgets any earlier lesson so that a new one can begin. */
@@ -255,19 +332,22 @@ export class Teacher {
     this.history = [];
     this.turns = 0;
     this.hintsSoFar = 0;
+    this.hintsGiven = 0;
     this.queued = [];
     this.lastRun = undefined;
+    this.plan = undefined;
+    this.ports.chat.plan(undefined);
     // The model may have been changed since the last lesson, so it is given a chance to see again.
     this.showsPictures = true;
   }
 
-  private askFor(label: string, words: string): Promise<void> {
+  private askFor(label: string, words: string, hint = false): Promise<void> {
     if (!this.started) {
       this.ports.chat.note(SAY_THE_GOAL_FIRST);
       return Promise.resolve();
     }
     this.ports.chat.learner(label, true);
-    return this.run({ kind: 'say', text: words });
+    return this.run({ kind: 'say', text: words, hint });
   }
 
   private async run(input: Turn): Promise<void> {
@@ -276,6 +356,11 @@ export class Teacher {
       this.queued = [...this.queued.filter((turn) => turn.kind !== input.kind), input];
       return;
     }
+    // A reply that is not a hint is a new step, and the hints start over for it.
+    if (!input.hint) {
+      this.hintsGiven = 0;
+    }
+    this.ports.chat.hint(this.hintsGiven);
     const generation = this.generation;
     const controller = new AbortController();
     this.running = { generation, controller };
@@ -295,7 +380,7 @@ export class Teacher {
       }
       let result: RunResult | undefined;
       if (input.runIt && this.lastRun && this.ports.run) {
-        // The learner asked for a look at their work: the program is built and run first, and nothing is changed.
+        // The work is looked at as it really is: the program is built and run first.
         this.ports.chat.status('thinking', 'Running your program');
         result = await this.ports.run(this.lastRun, controller.signal);
         if (overtaken()) {
@@ -359,7 +444,35 @@ export class Teacher {
       if (overtaken()) {
         return;
       }
-      const reply = parseReply(raw, this.hintsSoFar + 1);
+      this.lastReplySeen = raw;
+      let reply = parseReply(raw, this.hintsSoFar + 1);
+      if (!reply.hadBlock && reply.text.trim()) {
+        // The reply came without the block that marks the places of its changes, so nothing
+        // could be pinned. The words stand, and the block is asked for on its own.
+        console.warn('Brain: a reply came without its block; asking for the block alone.');
+        this.ports.chat.status('thinking', 'Marking the places in your code');
+        const again = await this.ports.ask([
+          { role: 'system', content: this.rules },
+          ...this.history,
+          { role: 'user', content: input.remember ?? input.text },
+          { role: 'assistant', content: raw },
+          { role: 'user', content: BLOCK_ONLY },
+        ], () => {}, controller.signal);
+        const block = parseReply(again, this.hintsSoFar + 1);
+        this.lastBlockSeen = again;
+        if (overtaken()) {
+          return;
+        }
+        if (block.hadBlock) {
+          reply = { ...reply, hints: block.hints, run: block.run ?? reply.run, plan: block.plan ?? reply.plan, warnings: [...reply.warnings, ...block.warnings] };
+        } else {
+          reply.warnings.push('The reply had no block that marks the places, and none came when it was asked for.');
+        }
+      }
+      if (reply.hints.length === 0) {
+        // Nothing to pin is worth knowing about: a step with no marks has nothing to point at.
+        console.warn(`Brain: the reply pinned no hint. ${reply.warnings.join(' ')}`);
+      }
       this.hintsSoFar += reply.hints.length;
       const lesson = await this.ports.pin(reply.hints);
       if (overtaken()) {
@@ -371,6 +484,12 @@ export class Teacher {
       if (reply.run) {
         this.lastRun = reply.run;
       }
+      // A reply that brings no plan leaves the steps of the project as they were: a hint, or a check, does not redraw them.
+      this.plan = keepPlan(this.plan, reply.plan);
+      // The step in hand is also read from the reply's own words ("Step 3: …"), since a model that gives the next
+      // step does not always say so in the plan.
+      this.plan = withStepInHand(this.plan, reply.text);
+      this.ports.chat.plan(this.plan);
       this.history = trimHistory([
         ...this.history,
         { role: 'user', content: input.remember ?? input.text },
@@ -401,7 +520,7 @@ export class Teacher {
     } finally {
       if (!overtaken()) {
         this.running = undefined;
-        this.ports.chat.status('idle', 'Watching for your edits');
+        this.ports.chat.status('idle');
         const next = this.queued.shift();
         if (next) {
           await this.run(next);
@@ -414,10 +533,6 @@ export class Teacher {
     this.onChanged?.(this.started ? this.save() : undefined);
   }
 
-  /**
-   * The learner's page, when there is one to show. The learner is told that it is being
-   * looked at, because opening it takes a moment.
-   */
   /**
    * What there is to see beyond the text: the learner's page, or their program running.
    * The learner is told that it is being looked at, because opening it takes a moment.
@@ -449,6 +564,11 @@ export class Teacher {
   }
 }
 
+/** What the learner is told after an edit, with the names of the files that changed. */
+export function wordsForAnEdit(files: readonly string[]): string {
+  return EDITED.replace('{files}', files.join(', '));
+}
+
 /** How a run is shown in the conversation: the commands, how each ended, and the last of what was printed. */
 function cardOf(result: RunResult): RunCard {
   const last = [...result.steps].reverse().find((step) => step.output.trim());
@@ -457,6 +577,7 @@ function cardOf(result: RunResult): RunCard {
     steps: result.steps.map((step) => ({ command: step.command, ...(step.exitCode !== undefined ? { exitCode: step.exitCode } : {}), ...(step.stopped ? { stopped: true } : {}) })),
     output: lines.slice(-RUN_CARD_LINES).join('\n'),
     ...(result.problem ? { problem: result.problem } : {}),
+    ...(result.saved ? { saved: true } : {}),
   };
 }
 
@@ -480,19 +601,20 @@ function validRun(value: unknown): RunSpec | undefined {
 }
 
 function toCard(hint: ResolvedHint): HintCard {
-  return { id: hint.id, kind: hint.kind, title: hint.title, body: hint.body, file: hint.pin.file, line: hint.pin.line };
+  return { id: hint.id, kind: hint.kind, title: hint.title, body: hint.body, file: hint.pin.file, line: hint.markerLine, where: hint.where };
 }
 
-/** A hint that could not be pinned: usually one about a file the learner has yet to create. */
-function toWaitingCard(hint: ResolvedLesson['lost'][number]): HintCard {
-  return {
-    id: hint.id,
-    kind: hint.kind,
-    title: hint.title,
-    body: '',
-    file: hint.file,
-    reason: hint.missingFile ? `Waiting for "${hint.file}" to exist.` : 'Brain could not find the line this is about.',
-  };
+/** A hint that could not be placed: one about a file or a line the learner has yet to write. Its words are still the instruction. */
+function toWaitingCard(hint: LostHint): HintCard {
+  const card: HintCard = { id: hint.id, kind: hint.kind, title: hint.title, body: hint.body, file: hint.file };
+  if (hint.newFile) {
+    card.newFile = true;
+  } else if (hint.missingFile) {
+    card.reason = `Nothing can be marked until "${hint.file}" exists.`;
+  } else {
+    card.reason = `This is about a line that is not in ${hint.file} right now. It is marked on its line as soon as the line is there.`;
+  }
+  return card;
 }
 
 function trimHistory(history: ChatMessage[]): ChatMessage[] {

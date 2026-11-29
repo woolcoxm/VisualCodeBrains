@@ -184,7 +184,11 @@ export function renderTerminal(runs: TerminalRun[]): string {
     .join('\n\n');
 }
 
-/** A file's text as lines, whichever way its lines end. */
+/**
+ * A file's text as lines, whichever way its lines end, counted the way the editor counts
+ * them: a file that ends with a line break has an empty line after it, which the cursor
+ * can sit on and a new line can be typed on.
+ */
 export function toLines(text: string): string[] {
   return text.split(/\r\n|\r|\n/);
 }

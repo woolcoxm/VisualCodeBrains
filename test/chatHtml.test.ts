@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { HintCard } from '../src/contract/chat';
-import { renderChatItem, renderChatMarkdown, renderChatPage } from '../src/display/chat/chatHtml';
+import { hintButton, renderChatItem, renderChatMarkdown, renderChatPage, renderPlan } from '../src/display/chat/chatHtml';
+import { CHAT_CSS } from '../src/display/chat/chatCss';
 
 const reply = (id: string, text: string, state: 'done' | 'streaming' | 'stopped' | 'failed' = 'done', hints: HintCard[] = [], error?: string) =>
   ({ id, kind: 'teacher' as const, text, hints, state, error });
@@ -30,23 +31,77 @@ test('a command in a code block comes out as a block, and lists as lists', () =>
   assert.equal(renderChatMarkdown('#\n- plain, since neither whole block is one thing'), '<p>#<br>- plain, since neither whole block is one thing</p>');
 });
 
-test('a pinned hint is a card with a way to jump to it and to see it', () => {
+test('a placed hint is a card that names the change, says where it goes, and offers a way to the line and to see it', () => {
   const html = renderChatItem(reply('m1', 'Look here.', 'done', [{
-    id: 'hint-1', kind: 'bug', title: 'The loop stops early', body: 'Count the lines.', file: 'sample/todo.js', line: 38,
+    id: 'hint-1', kind: 'bug', title: 'Delete the - 1', body: 'The loop stops one item early.', file: 'sample/todo.js', line: 38, where: 'on',
   }]));
   assert.match(html, /data-id="m1" data-state="done"/);
   assert.match(html, /<div class="card" data-kind="bug">/);
-  assert.match(html, /🐞 Bug<\/span><span class="card-title">The loop stops early<\/span>/);
-  assert.match(html, /data-action="open" data-file="sample\/todo.js" data-line="38">sample\/todo.js:38<\/button>/);
+  assert.match(html, /<span class="card-kind">Fix this<\/span><span class="card-place" title="sample\/todo.js">todo\.js<\/span>/);
+  assert.match(html, /<div class="card-title">Delete the - 1<\/div>/);
+  assert.match(html, /<div class="card-body"><p>The loop stops one item early\.<\/p><\/div>/);
+  assert.match(html, /data-action="open" data-file="sample\/todo.js" data-line="38">Go to line 38<\/button>/);
   assert.match(html, /data-action="focus" data-hint="hint-1">Show me<\/button>/);
+  assert.doesNotMatch(html, /text-transform|[\u{1F300}-\u{1FAFF}]/u, 'no capitals, no little pictures: plain words name the kind');
 });
 
-test('a hint waiting for its file says so, and offers nothing to click', () => {
-  const html = renderChatItem(reply('m1', 'Make a new file.', 'done', [{
-    id: 'hint-2', kind: 'task', title: 'New file', body: '', file: 'storage.js', reason: 'Waiting for "storage.js" to exist.',
-  }]));
-  assert.match(html, /Waiting for &quot;storage\.js&quot; to exist\./);
+test('under every reply that asks for something to be done, Brain itself says what to press next', () => {
+  const toDo = [{ id: 'hint-1', kind: 'task' as const, title: 'x', body: '', file: 'a.js', line: 3, where: 'on' as const }];
+  assert.match(renderChatItem(reply('m1', 'Step 2.', 'done', toDo)),
+    /When you have done this, press <b>Check my work<\/b>\. Stuck\? Press <b>I need a hint<\/b>\./);
+  // An instructor that has just said so itself is not repeated: only the way out when stuck is added.
+  assert.match(renderChatItem(reply('m1', 'Type it. When you have done this, press Check my work.', 'done', toDo)),
+    /<div class="what-next">Stuck\? Press <b>I need a hint<\/b>\.<\/div>/);
+  assert.doesNotMatch(renderChatItem(reply('m1', 'Type it. When you have done this, press Check my work.', 'done', toDo)), /what-next">When you have done this/);
+  // Not under a reply that only explains, that is still arriving, or that has nothing to point at.
+  assert.doesNotMatch(renderChatItem(reply('m1', 'A thought.', 'done', [{ ...toDo[0], kind: 'explain' }])), /Check my work/);
+  assert.doesNotMatch(renderChatItem(reply('m1', 'On its way', 'streaming', toDo)), /When you have done this/);
+});
+
+test('a run of the program is told in plain words, including that the open files were saved', () => {
+  const html = renderChatItem({ id: 'm3', kind: 'run', saved: true, steps: [{ command: 'python matrix.py', exitCode: 0 }, { command: 'python game.py', stopped: true }, { command: 'cl /EHsc x.cpp', exitCode: 2 }], output: 'hello' });
+  assert.match(html, /Ran your program to look at it<\/b><span class="quiet">your open files were saved first; nothing else was changed<\/span>/);
+  assert.match(html, /<code>python matrix\.py<\/code><span class="how">ran without an error<\/span>/);
+  assert.match(html, /<code>python game\.py<\/code><span class="how">stopped after a few seconds, as planned<\/span>/);
+  assert.match(html, /<code>cl \/EHsc x\.cpp<\/code><span class="how">stopped with an error \(code 2\)<\/span>/);
+  assert.match(html, /<pre class="run-output">hello<\/pre>/);
+});
+
+test('the steps of the project are a list with the step in hand marked, and the rest counted', () => {
+  const html = renderPlan({ steps: ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'], done: 4 });
+  assert.match(html, /<b>Your project<\/b><span class="quiet">Step 5 of 10<\/span>/);
+  assert.match(html, /<li class="done"><span class="mark">&\#10003;<\/span>three<\/li>/);
+  assert.match(html, /<li class="now"><span class="mark">&\#9679;<\/span>five<\/li>/);
+  assert.match(html, /<li class="more">2 steps done before these<\/li>/);
+  assert.match(html, /<li class="more">1 more step after this<\/li>/);
+  assert.doesNotMatch(html, /one<\/li>|ten<\/li>/, 'far-off steps are counted, not listed');
+  assert.match(renderPlan({ steps: ['one', 'two'], done: 2 }), /<b>Your project<\/b><span class="quiet">Finished<\/span>/);
+  assert.equal(renderPlan(undefined), '');
+});
+
+test('the button that asks for a hint is named by how much of one has been given, and buttons that need a step start switched off', () => {
+  assert.deepEqual([0, 1, 2, 3].map(hintButton), ['I need a hint', 'A clearer hint', 'Tell me exactly what to change', 'Tell me exactly what to change']);
+  const html = renderChatPage({ css: CHAT_CSS, client: '' });
+  assert.match(html, /<button class="btn" data-action="next" disabled>Next step<\/button>/);
+  assert.match(html, /<button class="btn hint" data-action="hint" disabled>I need a hint<\/button>/);
+  assert.match(html, /<section class="project" id="project" hidden><\/section>/);
+  assert.match(html, /placeholder="Type what you want to build, then press Enter"/);
+});
+
+test('a hint waiting for its file or line says so in plain words, keeps its instruction, and offers nothing to click', () => {
+  const html = renderChatItem(reply('m1', 'Make a new file.', 'done', [
+    { id: 'hint-2', kind: 'task', title: 'storage.js', body: 'In the file list on the left, choose New File.', file: 'storage.js', newFile: true },
+    { id: 'hint-3', kind: 'task', title: 'render()', body: 'Under the loop.', file: 'a.js', reason: 'This is about a line that is not in a.js right now.' },
+  ]));
+  // The instructor has said how to make the file here, so Brain does not say it again.
+  assert.match(html, /The hint appears inside the file once it is there\./);
+  assert.doesNotMatch(html, /Explorer icon/);
+  assert.match(html, /In the file list on the left, choose New File\./);
+  assert.match(html, /This is about a line that is not in a\.js right now\./);
   assert.doesNotMatch(html, /data-action="(open|focus)"/);
+  // When the instructor has not said how, Brain does.
+  const silent = renderChatItem(reply('m1', 'Make a new file.', 'done', [{ id: 'hint-2', kind: 'task', title: 'storage.js', body: 'Make it.', file: 'storage.js', newFile: true }]));
+  assert.match(silent, /click the Explorer icon \(two sheets of paper\), then choose <b>New File\.\.\.<\/b>/);
 });
 
 test('a reply that is still arriving, was stopped, or failed says which', () => {
@@ -96,4 +151,10 @@ test('the page is self-contained and locked down, and lets a picture be pasted o
   }
   assert.match(html, /type="file" accept="image\/\*"/);
   assert.equal(renderChatPage({ css: '', client: '', previewTheme: 'light' }).includes('Content-Security-Policy'), false);
+});
+
+test('the box for a picture waiting to be sent stays hidden until there is one, whatever its own layout says', () => {
+  assert.match(renderChatPage({ css: CHAT_CSS, client: '' }), /<div class="attachment" id="attachment" hidden>/);
+  // The box is laid out as a row, which would beat the browser's own way of hiding anything, so hiding has to be the strongest rule.
+  assert.match(CHAT_CSS, /\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
 });

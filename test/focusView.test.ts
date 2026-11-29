@@ -31,6 +31,9 @@ const hint: ResolvedHint = {
   spots: [PIN, { file: 'a.js', line: 11, endLine: 11 }, { file: 'a.js', line: 3, endLine: 3, column: 10, endColumn: 14 }, { file: 'b.js', line: 1, endLine: 1 }],
   arrows: [{ from: 0, to: 2, label: 'a <script>' }],
   pin: PIN,
+  where: 'on',
+  markerLine: 10,
+  held: 'let value = load();',
 };
 
 test('the popup shows each place with one line of context, and leaves the rest out', () => {
@@ -57,7 +60,8 @@ test('a place is marked on its exact token, and named after the line', () => {
   assert.equal(call.ln, 10);
   assert.equal(call.spot, 0);
   assert.equal(call.entry, 0);
-  assert.equal(call.tag, 'the call');
+  // The line the learner works on says what to do there, the way it does in the editor.
+  assert.equal(call.tag, 'What this does: A <title>');
   assert.equal(
     call.html,
     '<i class="start"></i><span class="t-kw">let</span> <span class="t-var">value</span> = ' +
@@ -122,8 +126,38 @@ test('the page carries what its script needs, and nothing that could break out o
 
 test('a label sits after its own line, inside the line, and context lines get none', () => {
   const html = renderFocusHtml(buildFocusModel(hint, readLines), { css: '', client: '' });
-  assert.match(html, /<span class="tx"><i class="start"><\/i><span class="t-kw">let<\/span>.*\(\);<span class="tag">&#8592; the call<\/span><\/span><\/div>/);
+  assert.match(html, /<div class="ln spot work" data-ln="10"[^>]*><span class="no">10<\/span><span class="chan"><\/span><span class="tx"><i class="start"><\/i><span class="t-kw">let<\/span>.*\(\);<span class="tag">What this does: A &lt;title&gt;<\/span><\/span><\/div>/);
   assert.match(html, /<div class="ln" data-ln="9"><span class="no">9<\/span><span class="chan"><\/span><span class="tx"><i class="start"><\/i><\/span><\/div>/);
+  // The two columns: the places in plain words, and what to do, with a way to the line.
+  assert.match(html, /<h3>In plain words<\/h3><p>This is about line 10 of a\.js\.<\/p>/);
+  assert.match(html, /<h3>What to do<\/h3>/);
+  assert.match(html, /<button class="jump" data-file="a\.js" data-line="10">Go to line 10<\/button>/);
+});
+
+test('for a hint about a new line, the window marks the empty line it goes on, and says so in plain words', () => {
+  const under: ResolvedHint = {
+    ...hint,
+    kind: 'task',
+    title: 'save(value)',
+    body: 'Under the function `save`, type `save(value)`.',
+    spots: [{ file: 'a.js', line: 8, endLine: 8 }],
+    arrows: [],
+    pin: { file: 'a.js', line: 8, endLine: 8 },
+    where: 'below',
+    markerLine: 9,
+  };
+  const model = buildFocusModel(under, readLines);
+  assert.equal(model.marker.line, 9, 'line 9 is empty, so that is where the new line goes');
+  assert.equal(model.marker.label, 'Add a new line here: save(value)');
+  assert.deepEqual(model.plain, ['The new line goes on line 9, under line 8 of a.js.']);
+  const marked = model.blocks.flatMap((block) => block.lines).find((line) => line.ln === 9);
+  assert.equal(marked?.tag, 'Add a new line here: save(value)');
+  // With code already under the line, the new line goes in front of that code.
+  const aboveCode: ResolvedHint = { ...under, pin: { file: 'a.js', line: 9, endLine: 9 }, spots: [{ file: 'a.js', line: 9, endLine: 9 }] };
+  const inFront = buildFocusModel(aboveCode, readLines);
+  assert.equal(inFront.marker.line, 10);
+  assert.equal(inFront.marker.side, 'start');
+  assert.equal(inFront.marker.label, 'Add a new line above this one: save(value)');
 });
 
 test('outside VS Code the page skips the security policy and brings its own theme', () => {

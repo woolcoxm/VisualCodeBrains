@@ -150,7 +150,7 @@ test('the instructor is told to teach someone who is new, in small explained ste
   assert.match(INSTRUCTOR_PROMPT, /new to programming until they show otherwise/);
   assert.match(INSTRUCTOR_PROMPT, /say what each new line does, in order/);
   assert.match(INSTRUCTOR_PROMPT, /Each step adds one new idea and at most a few lines/);
-  assert.match(INSTRUCTOR_PROMPT, /what the learner should see when the step is right/);
+  assert.match(INSTRUCTOR_PROMPT, /what they should see when the step is right/);
   assert.match(INSTRUCTOR_PROMPT, /You never write the program for the learner/);
   // The shape of something new is shown as it should be typed, and layout is taught.
   assert.match(INSTRUCTOR_PROMPT, /never squeezed onto one line/);

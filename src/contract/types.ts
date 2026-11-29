@@ -1,5 +1,12 @@
-/** The kinds of hint the instructor can give. Each gets its own colour and badge on screen. */
+/** The kinds of hint the instructor can give. Each gets its own colour and name on screen. */
 export type HintKind = 'task' | 'explain' | 'bug' | 'better-way' | 'security' | 'design';
+
+/**
+ * How a hint's change sits against the line the hint hangs on. The line itself is
+ * changed, or a new line goes above it or under it, or the hint is about a file the
+ * learner has yet to create. Without it the hint is about the line itself.
+ */
+export type Where = 'on' | 'above' | 'below' | 'file';
 
 /**
  * A place in the code that a hint points at, written so that it survives edits:
@@ -19,6 +26,10 @@ export interface SpotRef {
   token?: string;
   /** Short label for the focus window, e.g. `the call`. */
   tag?: string;
+  /** One sentence in plain words about this place, for the focus window. */
+  say?: string;
+  /** How the hint's change sits against this line. Read on the first place of a hint only. */
+  where?: Where;
 }
 
 /** A line to draw in the focus window between two spots of the same hint. Indexes into `spots`. */
@@ -61,6 +72,7 @@ export interface Spot {
   /** 1-based, exclusive. */
   endColumn?: number;
   tag?: string;
+  say?: string;
 }
 
 export interface ResolvedHint {
@@ -70,6 +82,12 @@ export interface ResolvedHint {
   body: string;
   spots: Spot[];
   arrows: ArrowRef[];
-  /** The same as `spots[0]`: where the pin sits in the editor. */
+  /** The same as `spots[0]`: the line the hint hangs on. */
   pin: Spot;
+  /** How the change sits against that line. */
+  where: Where;
+  /** The line the learner works on, as worked out when the hint was placed: the line to change, or the empty line a new line goes on. */
+  markerLine: number;
+  /** What the line the change is for holds, as it was when the hint was last matched. */
+  held: string;
 }

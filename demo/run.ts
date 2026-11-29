@@ -1,10 +1,10 @@
-import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import * as http from 'node:http';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { Instructor } from '../src/extension';
 import type { ModelSettings } from '../src/instructor/model';
-import { contentAfter, learnerMove, problemWith, type LearnerMove } from './learner';
+import { contentAfter, learnerMove, offKeyAnswer, problemWith, type LearnerMove } from './learner';
 
 /**
  * Runs a whole lesson in a real VS Code window against a real model, with nobody at the
@@ -26,7 +26,11 @@ const PICTURES = path.join(__dirname, '..', '..', 'build', 'demo');
 const STOP = path.join(PICTURES, 'stop');
 /** The most steps the learner takes, so that a lesson that never ends is still left with something to show. */
 const MAX_STEPS = 60;
-const GOAL = 'A snake game I can play in the browser. Put everything in one web page. I have never written code before, so explain everything as we go.';
+/** What the learner asks for, unless BRAIN_GOAL says otherwise: the lesson for pictures is whichever one is being photographed. */
+const GOAL = process.env.BRAIN_GOAL
+  ?? 'A snake game I can play in the browser. Put everything in one web page. I have never written code before, so explain everything as we go.';
+/** The step on which the learner is stuck, when BRAIN_STUCK_AT says: the hint button is pressed three times before it is done. */
+const STUCK_AT = Number(process.env.BRAIN_STUCK_AT ?? 0);
 /**
  * To continue a lesson that has already run: the learner's file is in the folder when the
  * window opens (tools/smoke.ts puts it there from BRAIN_CONTINUE_FILE), and this is what
@@ -118,23 +122,41 @@ function fileAfter(move: LearnerMove, current: { file?: string; content?: string
  * wrong is told to it, so that it can put it right. After three tries, an answer that is
  * anything at all is gone with, and what it changes is only what it safely can.
  */
+const NOT_A_FORM = 'Your answer was not in one of the three forms. To create a file: a line reading FILE: and its name, then a line of three backticks, the content of the file, and a line of three backticks. To change a file you have: EDIT: with FIND: and REPLACE:. To answer a question: SAY:.';
+
+/** Keeps every answer the learner model gave, as it came, so that a slip is seen for what it is. */
+function noted(attempt: number, answer: string, problem: string | undefined): void {
+  mkdirSync(PICTURES, { recursive: true });
+  appendFileSync(path.join(PICTURES, 'learner-answers.md'),
+    `## attempt ${attempt}${problem ? ' (not used)' : ''}\n\n${answer.trim().slice(0, 2000)}\n${problem ? `\n> ${problem}\n` : ''}\n`);
+}
+
 async function askLearner(
   app: Instructor,
   current: { file?: string; content?: string },
 ): Promise<{ move: LearnerMove; after: { file?: string; content?: string } }> {
+  const instructorText = lastInstructorText(app);
   let note: string | undefined;
   for (let attempt = 1; ; attempt++) {
+    let answer = '';
     let move: LearnerMove | undefined;
     try {
-      move = await learnerMove(modelSettings(), lastInstructorText(app), current, new AbortController().signal, note);
+      move = await learnerMove(modelSettings(), instructorText, current, new AbortController().signal, note, (text) => { answer = text; });
     } catch (error) {
       if (attempt >= 3) {
         throw error;
       }
     }
-    const problem = move ? problemWith(move, current) : 'It was not in one of the forms asked for.';
-    if (move && (!problem || attempt >= 3)) {
+    // The line about running is never taken for an answer when nothing was asked about it: a model that
+    // falls back on it would have the step repeated for as long as the lesson ran.
+    const offKey = move ? offKeyAnswer(move, instructorText) : undefined;
+    const problem = offKey ?? (move ? problemWith(move, current) : NOT_A_FORM);
+    noted(attempt, answer, problem);
+    if (move && (!problem || (attempt >= 3 && !offKey))) {
       return { move, after: fileAfter(move, current) };
+    }
+    if (attempt >= 4) {
+      throw new Error(`The learner could not answer in a form that could be used. Its last answer began: ${answer.trim().slice(0, 160)}`);
     }
     note = problem;
     await pause(2000);
@@ -146,7 +168,9 @@ function keep(app: Instructor, folder: vscode.Uri, current: { file?: string; con
   mkdirSync(PICTURES, { recursive: true });
   const spoken = app.chat.conversation.map((item) => {
     if (item.kind === 'teacher') {
-      return `**Brain:** ${item.text}`;
+      // The hints the reply pinned, and where each ended up: said here so that a hint that could not be pinned is seen to be one.
+      const hints = item.hints.map((hint) => `    - [${hint.kind}] ${hint.title}${hint.line !== undefined ? ` at ${hint.file}:${hint.line}` : ''}${hint.reason ? ` (${hint.reason})` : ''}`);
+      return `**Brain:** ${item.text}${hints.length ? `\n\nHints:\n${hints.join('\n')}` : ''}`;
     }
     if (item.kind === 'run') {
       // A run of the program Brain made: what was run, how each ended, and the last of what it printed.
@@ -160,9 +184,14 @@ function keep(app: Instructor, folder: vscode.Uri, current: { file?: string; con
     spoken.push(`**${current.file}, as the learner left it:**`, '', '```', current.content.replace(/\n$/, ''), '```');
   }
   writeFileSync(path.join(PICTURES, 'conversation.md'), `${spoken.join('\n\n')}\n`);
-  readdirSync(folder.fsPath).filter((name) => /\.(html|css|js)$/.test(name)).forEach((name) => {
-    writeFileSync(path.join(PICTURES, name), readFileSync(path.join(folder.fsPath, name)));
-  });
+  // The model's latest reply as it came, block and all, for looking into what it does; and the block it
+  // sent when it was asked for the block alone, the last time that happened.
+  writeFileSync(path.join(PICTURES, 'last-reply.md'), `${app.teacher.lastReply}\n${app.teacher.lastBlock ? `\n\n(asked for the block alone; it sent:)\n${app.teacher.lastBlock}\n` : ''}`);
+  readdirSync(folder.fsPath)
+    .filter((name) => /\.(html?|css|js|ts|py|cpp|cc|c|h|hpp|rs|go|java|cs)$/.test(name))
+    .forEach((name) => {
+      writeFileSync(path.join(PICTURES, name), readFileSync(path.join(folder.fsPath, name)));
+    });
 }
 
 /** Serves the learner's folder to the browser that VS Code has built in, on a port of its own. */
@@ -230,8 +259,19 @@ export async function run(): Promise<void> {
 
     for (let step = 1; step <= MAX_STEPS && !existsSync(STOP); step++) {
       steps = step;
+      // A learner who is stuck on one step, to show what the hint button does: before that step is
+      // done, the button is pressed three times, and a picture is taken after each reply.
+      if (step === STUCK_AT) {
+        for (let press = 1; press <= 3; press++) {
+          // The press is answered before the next, and nothing else is pressed in between.
+          await app.teacher.hint();
+          await pause(1500);
+          picture += 1;
+          await shot(picture, `stuck on step ${step}: the hint button, press ${press}`);
+        }
+      }
       const { move, after } = await askLearner(app, current);
-      const expected = app.teacher.turnCount + 1;
+      let expected = app.teacher.turnCount + 1;
       if (move.kind === 'say') {
         await app.teacher.say(move.text);
       } else {
@@ -244,13 +284,13 @@ export async function run(): Promise<void> {
           editor = await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.One, preview: false });
         }
         if (firstTime) {
-          // A new file is not an edit, so the learner asks for it to be looked at.
+          // A new file is not an edit, so the learner asks for it to be looked at, which runs it.
           await pause(1500);
           await app.teacher.check();
         } else {
-          // The open file is loaded again from the disk and the instructor looks by itself.
-          // If it has not after a moment, the learner asks.
-          await pause(6000);
+          // The open file is loaded again from the disk, and the instructor looks by itself:
+          // it runs the program first, and answers once. If it has not after a moment, the learner asks.
+          await pause(14000);
           if (!app.teacher.thinking && app.teacher.turnCount < expected) {
             await app.teacher.check();
           }
@@ -270,20 +310,21 @@ export async function run(): Promise<void> {
       await pause(2500);
       picture += 1;
       await shot(picture, 'the focus window for a hint');
+      for (const group of vscode.window.tabGroups.all) {
+        for (const tab of group.tabs) {
+          if (tab.input instanceof vscode.TabInputWebview && tab.input.viewType === 'brain.focus') {
+            await vscode.window.tabGroups.close(tab);
+          }
+        }
+      }
     }
 
     // What was made, running next to its code. The keys written in the stop file are pressed
     // for its pictures, since a game that nobody plays is soon game over.
     const keys = existsSync(STOP) ? readFileSync(STOP, 'utf8').trim() : '';
-    if (current.file) {
+    const page = current.file && /\.html?$/i.test(current.file);
+    if (current.file && page) {
       try {
-        for (const group of vscode.window.tabGroups.all) {
-          for (const tab of group.tabs) {
-            if (tab.input instanceof vscode.TabInputWebview && tab.input.viewType === 'brain.focus') {
-              await vscode.window.tabGroups.close(tab);
-            }
-          }
-        }
         const server = await serve(folder.fsPath);
         await vscode.commands.executeCommand('workbench.action.splitEditor');
         await pause(800);
@@ -298,6 +339,18 @@ export async function run(): Promise<void> {
         say(`NOTE the game could not be shown: ${error instanceof Error ? error.message : String(error)}`);
         await pause(1500);
       }
+    } else if (app.teacher.howToRun) {
+      // A program that is not a page is shown running in Brain's own terminal, under its code.
+      // It is left running for its pictures, then stopped as after any run.
+      const controller = new AbortController();
+      const run = app.runner.run({ ...app.teacher.howToRun, seconds: 20 }, controller.signal);
+      await pause(4000);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        picture += 1;
+        await shot(picture, 'the program running under its code');
+      }
+      controller.abort();
+      await run.catch(() => undefined);
     }
 
     say(`DONE ${JSON.stringify({ turns: app.teacher.turnCount, steps, pinned: app.brain.pinned.map((hint) => hint.title), file: current.file })}`);

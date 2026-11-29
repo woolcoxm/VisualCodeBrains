@@ -7,7 +7,7 @@ import type { Snapshot } from './instructor/context';
 import { askModel, ModelError } from './instructor/model';
 import { sampleLesson } from './instructor/sampleLesson';
 import { ModelConfig } from './instructor/settings';
-import { sentPicture, Teacher } from './instructor/teacher';
+import { sentPicture, Teacher, wordsForAnEdit } from './instructor/teacher';
 import type { LessonState } from './instructor/teacher';
 import { choosePage, captureScreen, findBrowser, PageLook, stampOf } from './instructor/vision';
 import type { ShownPicture } from './instructor/vision';
@@ -26,10 +26,17 @@ export interface Instructor {
   runner: Runner;
 }
 
-/** How long to wait after the learner stops typing before the instructor looks at the work. */
-const LOOK_AFTER_EDIT_MS = 4000;
+/**
+ * How long to wait after the learner stops typing before the instructor looks at the work.
+ * Long enough that a pause to read the instruction is not taken for having finished, and
+ * short enough that the reply does not seem long in coming.
+ */
+const LOOK_AFTER_EDIT_MS = 8000;
 /** Where a lesson is kept between sessions. */
 const LESSON_STATE = 'brain.lesson';
+/** Whether the learner has been told how to keep VS Code's Comments panel from opening. */
+const COMMENTS_TIPPED = 'brain.commentsTipped';
+const COMMENTS_TIP = 'VS Code may open its own **Comments** panel at the bottom of the window when it sees a hint. It lists the same hints, and can simply be closed. To stop it opening on its own, press Ctrl+Shift+P, type **Brain: Keep the Comments panel closed**, and press Enter.';
 /** The most of a command's output that is kept. */
 const MAX_OUTPUT_CHARS = 4_000;
 /** What the panel sends with a picture that the learner sent without words. */
@@ -140,6 +147,17 @@ export function activate(context: vscode.ExtensionContext): Instructor {
   let toolsKnown: Promise<string[]> | undefined;
   const tools = (): Promise<string[]> => (toolsKnown ??= describeTools(learnerShell()));
 
+  // VS Code opens its own Comments panel when it sees a hint, which is in the way. The learner is told once how to stop that.
+  let commentsTipped = context.workspaceState.get<boolean>(COMMENTS_TIPPED) === true;
+  const commentsTip = (): void => {
+    if (commentsTipped || vscode.workspace.getConfiguration('comments').get<string>('openView', 'file') === 'never') {
+      return;
+    }
+    commentsTipped = true;
+    void context.workspaceState.update(COMMENTS_TIPPED, true);
+    chat.note(COMMENTS_TIP);
+  };
+
   // The instructor itself. It is given ways out, and none of them can write: asking the
   // model, reading the work, running the program, photographing it, and pinning hints.
   const teacher = new Teacher({
@@ -160,8 +178,14 @@ export function activate(context: vscode.ExtensionContext): Instructor {
       if (!vscode.workspace.getConfiguration().get<boolean>('brain.runOnCheck', true)) {
         return undefined;
       }
+      // What the learner has typed and not saved is saved first, so that the program that
+      // runs is the one on their screen, and not the one from before they typed.
+      const unsaved = vscode.workspace.textDocuments.filter((document) => document.isDirty && document.uri.scheme === 'file').length;
+      if (unsaved > 0) {
+        await vscode.workspace.saveAll(false);
+      }
       try {
-        return await runner.run(spec, signal);
+        return { ...await runner.run(spec, signal), ...(unsaved > 0 ? { saved: true } : {}) };
       } catch (error) {
         if (signal.aborted) {
           return undefined;
@@ -170,7 +194,13 @@ export function activate(context: vscode.ExtensionContext): Instructor {
       }
     },
     tools,
-    pin: (hints) => brain.pin({ title: 'Lesson', hints }),
+    pin: async (hints) => {
+      const placed = await brain.pin({ title: 'Lesson', hints });
+      if (placed.hints.length > 0) {
+        commentsTip();
+      }
+      return placed;
+    },
     onScreen: () => brain.onScreen(),
     chat,
   });
@@ -183,11 +213,13 @@ export function activate(context: vscode.ExtensionContext): Instructor {
   });
 
   const autoLooks = (): boolean => vscode.workspace.getConfiguration().get<boolean>('brain.autoReview', true);
-  const idleText = (): string => (autoLooks() ? 'Watching for your edits' : 'Paused: ask for a look when you want one');
+  const idleText = (): string => (autoLooks() ? 'Watching for your changes' : 'Paused. Press Check my work when you want me to look');
+  chat.idleInLesson = idleText();
   /** What each command the learner runs is printing, read from its first character. */
   const printing = new Map<vscode.TerminalShellExecution, Promise<string>>();
 
-  // After an edit the instructor waits for the learner to stop typing, then looks once.
+  // After an edit the instructor waits for the learner to stop typing, then looks once:
+  // it runs the program and answers, so that there is one reply for each change.
   let lookTimer: NodeJS.Timeout | undefined;
   const edited = new Set<string>();
   const lookSoon = (): void => {
@@ -201,9 +233,7 @@ export function activate(context: vscode.ExtensionContext): Instructor {
       lookTimer = undefined;
       const files = [...edited];
       edited.clear();
-      void teacher.reviewAutomatically(
-        `The learner edited ${files.join(', ')} since your last reply. Look at what changed. Say whether it does what the step asked for, then give the next step or the next question.`,
-      );
+      void teacher.reviewAutomatically(wordsForAnEdit(files));
     }, LOOK_AFTER_EDIT_MS);
   };
 
@@ -231,13 +261,19 @@ export function activate(context: vscode.ExtensionContext): Instructor {
 
   const toggleAutoLooks = async (): Promise<void> => {
     await vscode.workspace.getConfiguration().update('brain.autoReview', !autoLooks(), vscode.ConfigurationTarget.Global);
-    chat.status('idle', teacher.active ? idleText() : 'Ready');
+    chat.idleInLesson = idleText();
+    chat.status('idle', teacher.active ? idleText() : 'Ready. Type what you want to build');
   };
 
   const endLesson = (): void => {
     teacher.end();
     brain.clear();
     pageLook.reset();
+  };
+
+  const keepCommentsPanelClosed = async (): Promise<void> => {
+    await vscode.workspace.getConfiguration('comments').update('openView', 'never', vscode.ConfigurationTarget.Global);
+    chat.note('Done. The Comments panel will not open on its own from now on.');
   };
 
   chat.onAction = (action: ChatAction): void => {
@@ -259,7 +295,7 @@ export function activate(context: vscode.ExtensionContext): Instructor {
         void teacher.nextStep();
         break;
       case 'hint':
-        void teacher.biggerHint();
+        void teacher.hint();
         break;
       case 'stop':
         teacher.interrupt();
@@ -286,6 +322,10 @@ export function activate(context: vscode.ExtensionContext): Instructor {
     vscode.commands.registerCommand('brain.endLesson', endLesson),
     vscode.commands.registerCommand('brain.openFocus', () => brain.pickHint()),
     vscode.commands.registerCommand('brain.focusHint', (argument: unknown) => brain.focus(hintIdFrom(argument))),
+    // The two things a note under a line offers: these are what its links run.
+    vscode.commands.registerCommand('brain.checkWork', () => void teacher.check()),
+    vscode.commands.registerCommand('brain.askHint', () => void teacher.hint()),
+    vscode.commands.registerCommand('brain.closeCommentsPanel', () => void keepCommentsPanelClosed()),
     vscode.window.registerWebviewViewProvider(ChatView.VIEW_ID, chat),
     vscode.workspace.onDidChangeTextDocument((event) => {
       brain.edited();

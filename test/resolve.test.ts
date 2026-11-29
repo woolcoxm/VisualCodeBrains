@@ -66,10 +66,47 @@ test('the same words pointed at twice, when they are on two lines, are those two
   // Two lines and two places: the first is the first of them, the second the second.
   const placed = resolveLesson(lesson(), read(['const a = 1;', 'draw();', 'const b = 2;', 'draw();']));
   assert.deepEqual(placed.hints[0]?.spots.map((spot) => spot.line), [2, 4]);
-  assert.equal(placed.hints[0]?.arrows.length, 1, 'the arrow between them stays');
+  assert.equal(placed.hints[0]?.arrows.length, 0, 'two lines apart, they are seen together: there is nothing for an arrow to show');
   // A line number given by the instructor is kept as it is.
   const said = { ...hint, spots: [{ file: 'a.js', text: 'draw();', line: 3 }, { file: 'a.js', text: 'draw();', line: 1 }] };
   assert.deepEqual(resolveLesson({ title: 'Lesson', hints: [said] }, read(['draw();', 'draw();', 'draw();'])).hints[0]?.spots.map((spot) => spot.line), [3, 1]);
+});
+
+test('an arrow is kept only between places that are far apart, or in different files', () => {
+  const read = (file: string): string[] | undefined => (file === 'a.js' ? ['a();', ...Array(9).fill('x'), 'b();'] : file === 'b.js' ? ['c();'] : undefined);
+  const hint: HintSpec = {
+    id: 'arrows',
+    kind: 'explain',
+    title: 'Compare',
+    body: '',
+    spots: [{ file: 'a.js', text: 'a();' }, { file: 'a.js', text: 'b();' }, { file: 'b.js', text: 'c();' }],
+    arrows: [{ from: 0, to: 1, label: 'ten lines apart' }, { from: 1, to: 0, label: 'the same two, the other way' }, { from: 0, to: 2, label: 'another file' }],
+  };
+  const lesson = (): Lesson => ({ title: 'Lesson', hints: [hint] });
+  assert.deepEqual(resolveLesson(lesson(), read).hints[0]?.arrows, [
+    { from: 0, to: 1, label: 'ten lines apart' },
+    { from: 1, to: 0, label: 'the same two, the other way' },
+    { from: 0, to: 2, label: 'another file' },
+  ]);
+  // Neighbours, five lines apart or less, share a block in the Show me window, so no arrow is drawn between them.
+  const near = { ...hint, spots: [{ file: 'a.js', text: 'a();' }, { file: 'a.js', text: 'x;' }], arrows: [{ from: 0, to: 1, label: 'next to each other' }] };
+  assert.deepEqual(resolveLesson({ title: 'Lesson', hints: [near] }, read).hints[0]?.arrows, []);
+});
+
+test('a place a hint only refers to can be lost on its own: the hint keeps its line, and the arrow that led there goes', () => {
+  const hint: HintSpec = {
+    id: 'one-gone',
+    kind: 'bug',
+    title: 'Delete the - 1',
+    body: '',
+    spots: [{ file: 'a.js', text: 'return text;', token: 'text' }, { file: 'a.js', text: 'nothing like this' }, { file: 'b.js', text: 'other();' }],
+    arrows: [{ from: 0, to: 1, label: 'to the lost one' }, { from: 0, to: 2, label: 'to the one that stays' }],
+  };
+  const result = resolveLesson({ title: 'Lesson', hints: [hint] }, (file) => (file === 'a.js' ? LINES : file === 'b.js' ? ['other();'] : undefined));
+  assert.equal(result.hints.length, 1, 'the hint is still placed');
+  assert.deepEqual(result.hints[0]?.spots.map((spot) => `${spot.file}:${spot.line}`), ['a.js:5', 'b.js:1']);
+  assert.deepEqual(result.hints[0]?.arrows, [{ from: 0, to: 1, label: 'to the one that stays' }], 'renumbered to the places that are left');
+  assert.deepEqual(result.lost, []);
 });
 
 test('a token that is not on the line leaves the spot pointing at the whole line', () => {
@@ -97,6 +134,21 @@ test('a hint on a file that does not exist yet is reported, as waiting rather th
   assert.equal(lost.missingFile, true);
   assert.equal(lost.file, 'missing.js');
   assert.match(lost.reason, /"missing.js" does not exist yet/);
+});
+
+test('a new-line hint whose text is the new line itself hangs on the line the instructor names', () => {
+  const read = (file: string): string[] | undefined => (file === 'a.js' ? LINES : undefined);
+  const hint: HintSpec = { id: 'new', kind: 'task', title: 'import time', body: '', spots: [{ file: 'a.js', text: 'import time', line: 1, where: 'above' }] };
+  const [resolved] = resolveLesson({ title: 'Lesson', hints: [hint] }, read).hints;
+  assert.equal(resolved?.pin.line, 1, 'line 1 is where the new line goes above');
+  assert.equal(resolved?.where, 'above');
+  assert.equal(resolved?.markerLine, 1, 'nothing above it yet, so the label sits in front of line 1');
+  // Without a line to go by, it waits like any hint whose line is not there yet.
+  assert.equal(resolveLesson({ title: 'Lesson', hints: [{ ...hint, spots: [{ file: 'a.js', text: 'import time', where: 'above' }] }] }, read).hints.length, 0);
+  // A line number past the end of the file is not trusted.
+  assert.equal(resolveLesson({ title: 'Lesson', hints: [{ ...hint, spots: [{ file: 'a.js', text: 'import time', line: 99, where: 'below' }] }] }, read).hints.length, 0);
+  // A hint about the line itself is never guessed at: its text has to be found.
+  assert.equal(resolveLesson({ title: 'Lesson', hints: [{ ...hint, spots: [{ file: 'a.js', text: 'import time', line: 1 }] }] }, read).hints.length, 0);
 });
 
 test('arrows that point outside the hint are dropped', () => {

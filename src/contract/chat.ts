@@ -1,19 +1,26 @@
-import type { HintKind } from './types';
+import type { Plan } from './plan';
+import type { HintKind, Where } from './types';
 
 /** What the instructor is doing, shown at the top of the chat. */
 export type ChatStatus = 'idle' | 'thinking' | 'error' | 'unconfigured';
 
-/** A hint as the chat shows it: pinned to a line, or waiting for its file to exist. */
+/** A hint as the chat shows it: placed on a line, or waiting for its file or line. */
 export interface HintCard {
   id: string;
   kind: HintKind;
+  /** The change itself, in a few words. */
   title: string;
+  /** The whole instruction for that place, in plain words. */
   body: string;
   file: string;
-  /** The line it is pinned to. Left out when it could not be placed. */
+  /** The line the learner works on, when it could be placed: the line to change, or the empty line a new line goes on. */
   line?: number;
-  /** Why it could not be placed, when it could not. */
+  /** How the change sits against that line, when it could be placed. */
+  where?: Where;
+  /** Why it could not be placed, in plain words, when it could not. */
   reason?: string;
+  /** The hint is for a file the learner has yet to create. */
+  newFile?: boolean;
 }
 
 /** How a reply from the instructor ended. */
@@ -36,14 +43,24 @@ export interface TurnResult {
   thought?: Thinking;
 }
 
+/** How a command ended when Brain ran the program. `exitCode` is 0 when all went well. */
+export interface RunStepCard {
+  command: string;
+  exitCode?: number;
+  /** The command was stopped on purpose, because a program that keeps running had had its time. */
+  stopped?: boolean;
+}
+
 /** A run of the program that Brain made, to look at it. Shown in the conversation as it happened. */
 export interface RunCard {
   /** Each command as it ran, and how it ended. */
-  steps: { command: string; exitCode?: number; stopped?: boolean }[];
+  steps: RunStepCard[];
   /** The last of what was printed, so that the learner sees what Brain saw. */
   output: string;
   /** Why it stopped early, when it did. */
   problem?: string;
+  /** The learner's open files were saved first, so that the program is the one they see. */
+  saved?: boolean;
 }
 
 export type ChatItem =
@@ -76,4 +93,8 @@ export interface ChatPort {
   stream(id: string, markdown: string): void;
   end(id: string, result: TurnResult): void;
   status(state: ChatStatus, text?: string): void;
+  /** Shows the steps of the project at the top, and how far the learner has got. Nothing clears it. */
+  plan(plan: Plan | undefined): void;
+  /** Names the button that asks for a hint by how much of one the learner has had: 0, 1 or 2 so far. */
+  hint(level: number): void;
 }

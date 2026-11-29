@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.png" alt="Brain: a coding instructor for VS Code. It tells you the next step, explains why, and pins hints to your code. It never writes the code for you.">
+  <img src="docs/banner.png" alt="Brain: a coding instructor for VS Code. It tells you the next step, explains why, and marks the place of each change in your code. It never writes the code for you.">
 </p>
 
 <h1 align="center">Brain</h1>
@@ -16,111 +16,136 @@
   <img src="https://img.shields.io/badge/VS%20Code-1.146%2B-c586c0" alt="VS Code 1.146 or newer">
 </p>
 
-You tell Brain what you want to build. From then on it teaches: one small step, the reason
+You tell Brain what you want to build. From then on it teaches: the steps of the project
+stay at the top of the panel, and it gives them one small step at a time, with the reason
 for it, what everything new is called and what it does, and a check that tells you the step
-worked. It reads your code, and it looks at your page. You type every line yourself. Brain
-has no way to change a file.
+worked. It reads your code, runs your program and looks at what happened. It marks the
+place of each change in your code. You type every line yourself: Brain has no way to
+change a file.
 
 It is written for someone new to programming, and it works with any model service that
 speaks the OpenAI request format, including one on your own network.
 
 <p align="center">
-  <img src="docs/05-game-running.png" alt="VS Code with the Brain panel on the left, the code of a snake game in the middle with a hint pinned to a line, and the game being played in the built-in browser on the right">
+  <img src="docs/03-check-runs-the-program.png" alt="VS Code with the Brain panel on the left, showing the steps of the project with the step in hand marked, the end of the instructor's reply and the cards for its two changes; the learner's Python file in the middle with the next change marked on its line; and the program's output, green characters, in the Brain: run terminal at the bottom">
 </p>
 
-## A lesson, start to finish
+## A lesson, step by step
 
 The pictures below are from one real lesson, given by a real model to someone who had never
-written code. The words are exactly what the instructor wrote. Click a picture to see it full size.
+written code. The goal was the falling green characters from the film The Matrix, in
+Python, in the terminal. It took the learner ten steps and the instructor fourteen replies,
+in about twenty minutes. The words are exactly what the instructor wrote. Click a picture
+to see it full size.
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="docs/01-first-step.png" alt="The Brain panel with the learner's goal and the instructor's first step: a file to create, the shape of the code, and what each part means" width="100%"></td>
-    <td width="50%" valign="top"><img src="docs/02-next-step.png" alt="The learner's code with the instructor's next step in the Brain panel" width="100%"></td>
+    <td width="50%" valign="top"><img src="docs/01-first-step.png" alt="The Brain panel with the learner's goal, the steps of the project with the first one marked, and the end of the instructor's first step: what each new thing means, how to check it, and the card for creating the file" width="100%"></td>
+    <td width="50%" valign="top"><img src="docs/02-the-place-in-the-code.png" alt="The learner's file with line 1 marked 'Do this: for _ in range(5):' and its note open under it, and the empty line 2 under it marked 'Add a new line here: print(\"01010101\")'" width="100%"></td>
   </tr>
   <tr>
-    <td valign="top"><b>The first step.</b> You say what you want to build. The instructor names the file to create, shows the shape of the code, explains what each part means, and says what you should see when it is right.</td>
-    <td valign="top"><b>One step at a time.</b> After each change, the instructor goes through what your new lines do, points out what could be better, and gives the next step: where it goes and what it looks like.</td>
+    <td valign="top"><b>The first step.</b> You say what you want to build. The instructor lays the project out in steps, which stay at the top of the panel with the step in hand marked, and gives the first one. Every step has the same four parts: <b>What to do</b> (a numbered list that says exactly where the change goes), <b>Why</b>, <b>What each new thing means</b>, and <b>How to check it</b>. The first time something has to be done in VS Code itself, such as creating a file, the step says how, click by click.</td>
+    <td valign="top"><b>The place in your code.</b> The step was: on line 1, replace the print line with <code>for _ in range(5):</code>, and on a new line directly under it, type <code>print("01010101")</code>, indented four spaces. Line 1, the line to change, is marked "Do this: for _ in range(5):", with its note open under it. The new line goes under it, so its marker is on the empty line under line 1, not on line 1 itself, and it says "Add a new line here".</td>
   </tr>
   <tr>
-    <td valign="top"><img src="docs/03-bug-report.png" alt="The learner's report of a red background, the instructor's questions, and a hint pinned beside the line to change" width="100%"></td>
-    <td valign="top"><img src="docs/04-focus-window.png" alt="The focus window showing the two lines a hint is about, with the game running beside it" width="100%"></td>
+    <td valign="top"><img src="docs/04-stuck-first-hint.png" alt="The Brain panel with the learner's press of 'I need a hint' and the instructor's reply: look at line 1, focus on the word between the quotes" width="100%"></td>
+    <td valign="top"><img src="docs/06-stuck-exact-change.png" alt="The Brain panel with the learner's press of 'Tell me exactly what to change', the instructor's numbered steps, and the line to change marked in the file" width="100%"></td>
   </tr>
   <tr>
-    <td valign="top"><b>A bug you report.</b> The game's background had turned red. The instructor asks what color was last set before the canvas is painted, then pins the line to add beside the line it goes above.</td>
-    <td valign="top"><b>The focus window.</b> Choose <b>Show me</b> on a hint to see only the places it connects, side by side. Here, the line that sets the color and the line that fills the canvas.</td>
+    <td valign="top"><b>Stuck? Press the hint button.</b> On the step "replace <code>Hello</code> with Matrix-style characters", the first press, <b>I need a hint</b>, answered: "Look at line 1 in <code>matrix.py</code>. Focus on the word between the quotes. Ask yourself: what characters would look like Matrix code instead of a normal word?"</td>
+    <td valign="top"><b>Still stuck?</b> The second press, <b>A clearer hint</b>, said what was the matter: "Line 1 still prints a normal word. The text inside the quotes should be Matrix-like characters… change only the word between the quotes." The third, <b>Tell me exactly what to change</b>, gave the change as numbered steps: on line 1, remove <code>Hello</code>; between the quotes, type <code>01010101</code>; the line should now read <code>print("01010101")</code>. You type it yourself. The count starts again with each new step.</td>
   </tr>
 </table>
+
+**Every check runs the program.** Press **Check my work** and Brain runs it in a terminal
+you can watch, then shows the instructor what happened. The reply starts with what is right.
+After one step that was only half done, that was: "Right: `chars` is now defined on line 2,
+and the program still runs with a pause. What is left is line 5: it still uses the fixed
+text `"01010101"` three times instead of the new variable."
+
+**And it comes to you.** After you stop typing, the instructor runs the program and looks
+by itself, so there is one reply for each change. When a new step arrives, its line is
+brought into view, and every reply that asks for something to be done ends with Brain's own
+line: "When you have done this, press **Check my work**. Stuck? Press **I need a hint**."
 
 Nobody sat at the keyboard for these pictures. The learner was played by a model that was
 told to do exactly what the instructor said and nothing more, so that a whole lesson could
 run unattended and be photographed. Nothing about what the learner wrote was decided in
-advance, and the instructor's words were not edited. Two things are worth knowing:
+advance, and the instructor's words were not edited. On step 3 the learner was made to press
+the hint button three times before doing the step, to show what the button does. Being a
+model, that learner cannot see the screen; it was never asked what it saw.
 
-- A model playing the learner cannot see the page, so the report of the red background was
-  written by a person, in the words a learner would use. Everything the instructor said
-  about it is the model's own.
-- The instructor did not find that bug by itself, though it had looked at the line that
-  caused it. It found it once the learner said what the page looked like.
-
-**It can see now.** Since the version after that lesson, Brain takes a picture of the page
-and shows it to the instructor with each look. Given the same finished game, with no help
-at all, this is what it says:
-
-> What stands out is the picture: the canvas appears solid red with only a small green
-> rectangle, but the visible code does not set a red background. Line 11 fills the canvas
-> once without setting a fill color, and line 43 redraws the background before drawing the
-> snake. Ask yourself: what color is line 11 actually filling, and where is the red in the
-> picture coming from?
-
-The full transcript is in [docs/lesson-snake.md](docs/lesson-snake.md), and the game as the
-learner left it is [docs/snake-game.html](docs/snake-game.html): download it and open it in
-a browser to play.
+The full transcript is in [docs/lesson-matrix.md](docs/lesson-matrix.md), and the program as
+the learner left it after the step that made it print green characters is
+[docs/matrix.py](docs/matrix.py).
 
 ## How it teaches
 
-- **One step at a time.** Each step adds one new idea and a few lines. It says which file,
-  and after which line.
-- **It can see your page.** With each look at your work, the instructor is shown a picture
-  of your page as a browser shows it. So it notices what the code does not say: a color,
-  where something sits, whether something shows at all.
-- **Nothing is left unexplained.** The instructor assumes it is talking to someone new. It
-  explains every term the first time it comes up, says what a thing is for before you use
-  it, and goes through each line you added before moving on.
-- **Layout is taught, not assumed.** The first time something goes on its own line, or
-  inside something else, the step says so.
-- **Every step ends with a check.** What you should see when the step is right.
-- **It does not give answers away.** When your code has a bug, it points at the line and
-  asks a question that leads there. The mistake is named only after you have had a try.
+- **One step at a time.** Each step adds one new idea and at most a few lines. The steps of
+  the whole project are listed at the top of the panel, with the one in hand marked.
+- **Every step has four parts**: **What to do** (a numbered list that says which file, where
+  the change goes, what to type and how far to indent), **Why**, **What each new thing
+  means**, and **How to check it**.
+- **Nothing is assumed about the editor.** The first time a step needs something done in
+  VS Code itself, such as creating a file or opening the terminal, the step says how,
+  click by click.
+- **Every step ends the same way**: "When you have done this, press Check my work."
+- **When something is wrong**, the instructor says so first, says where (the file and the
+  line), and says how to fix it. If you are only half way through a step, it says what is
+  done and what is left, without calling the unfinished part a mistake.
 - **It asks before it suggests.** If your way works but a better one exists, it says so
-  first and then asks whether you want to hear it. For a security problem, it says what an
-  attacker could do and asks how to stop them.
+  first and asks whether you want to hear it. For a security problem, it says what an
+  attacker could do, and what stops them.
 - **It will not write the program.** Not in your files, and not in the chat, however nicely
   you ask. It names things, such as files, functions and commands, and shows the shape of
-  syntax that is new. The work is yours.
+  syntax that is new. The one exception is the last hint, which you ask for yourself.
 
-## Hints stay on their lines
+## Hints point at the place of the change
 
-A hint is pinned by the text of its line, not by its number, so it stays with its line when
-you add or remove lines above it. The line is tinted, a short label sits beside it, and the
-note is on the line itself.
+A hint hangs on a line of your code and says where the change goes: on that line, on a new
+line above it, or on a new line under it. The line you will work on is tinted, and a short
+label beside it says in plain words what to do there: "Do this: …", "Fix this: …", "Add a
+new line here: …", "Add a new line above this one: …". Under the line, a note holds the
+whole instruction, with **Show me** and **Done: check my work**. Once you have typed on
+that line, the label becomes "Added. Press Check my work."
 
-Hints come in six kinds, each with its own color: something to do, an explanation, a bug, a
-better way, a security problem, and a design question. A hint about a file that does not
-exist yet waits in the panel as a to-do until you create the file.
+The hint is found again by the text of its line, not by its number, so it stays with its
+line when you add or remove lines above it.
+
+Hints come in six kinds, each with its own colour: **Do this**, **Fix this**, **A better
+way**, **Not safe**, **Think about**, and **What this does**. A hint for a file that does not
+exist yet waits in the panel, with how to make the file, until you have made it.
+
+## When you are stuck
+
+One button, up to three presses:
+
+1. **I need a hint** points at the place and says what to look for.
+2. **A clearer hint** says in plain words what is wrong or missing, and what should happen
+   instead.
+3. **Tell me exactly what to change** gives the change as numbered steps: which file, which
+   line, what to remove and what to type. You type it yourself, and it says what each new
+   line does.
+
+The count starts again with each new step.
+
+<p align="center">
+  <img src="docs/05-stuck-clearer-hint.png" alt="The Brain panel with the learner's press of 'A clearer hint' and the instructor's reply, which says that line 1 still prints a normal word and what should be there instead" width="46%">
+</p>
 
 ## It looks by itself
 
-After you stop typing, or when a command finishes in the terminal, the instructor looks at
-your work and answers. It is shown exactly which lines you changed since its last look, so
-it talks about what you really did. The pause button at the top of the panel switches this
-off.
+After you stop typing (eight seconds, so that a pause to read the step is not taken for
+having finished), or when a command finishes in the terminal, the instructor runs your
+program and looks at your work, and answers once. It is shown exactly which lines you
+changed since its last look, so it talks about what you really did. The pause button at the
+top of the panel switches this off; then press **Check my work** when you want a look.
 
 ## It runs your program
 
-Code says what a program should do. Only running it says whether it does. When the
-instructor has said how to build and run your work, **Check my work** does that first, in a
-terminal called **Brain: run** that you can watch:
+Code says what a program should do. Only running it says whether it does. Before the
+instructor looks at your work, **Brain builds and runs the program** in a terminal called
+**Brain: run** that you can watch:
 
 - **A program that prints or draws in the terminal** is run there. Brain reads everything
   from the first character, rebuilds the screen as the program left it (a game that moves
@@ -131,9 +156,10 @@ terminal called **Brain: run** that you can watch:
 - The instructor is shown what was printed, how each command ended, and the screen or the
   window. If something failed, it starts from the first error.
 
-Nothing of yours is changed. Every command comes from the instructor, is shown in the
-conversation, and is refused if it looks as if it could delete files or change how the
-computer works. To switch running off, set `brain.runOnCheck` to `false`.
+Your open files are saved first, so that the program that runs is the one on your screen.
+Nothing else of yours is changed. Every command comes from the instructor, is shown in the
+conversation, and is refused if it looks as if it could delete files, install software, or
+change how the computer works. To switch running off, set `brain.runOnCheck` to `false`.
 
 Every language works the same way, because the commands are the instructor's. It knows what
 is on your computer: Brain finds the compilers and runtimes that are installed (Microsoft's
@@ -187,7 +213,7 @@ did not exist instead of finding the real one.
 2. In VS Code, open the Extensions view, choose **Views and More Actions...** (**&middot;&middot;&middot;**),
    then **Install from VSIX...**, and pick the file. Or, from a terminal:
    ```
-   code --install-extension brain-0.4.0.vsix
+   code --install-extension brain-0.5.0.vsix
    ```
 3. Reload the window when asked.
 
@@ -226,19 +252,23 @@ The address and the model end up in the settings `brain.apiUrl` and `brain.model
 
 - Type what you want to build and press **Enter**.
 - If you already have code, you can instead choose **Check my work** right away: the
-  instructor looks at it, says what it notices, and asks what you are building.
-- Work through the steps. **Check my work** asks for a look, **Next step** moves on,
-  **Bigger hint** asks for more, and **Stop** drops a reply that is taking too long.
-- Hover a marked line and choose **Show me** to see the places a hint connects, with arrows
-  between them. **Show me** on a hint's card does the same.
+  instructor runs it, looks at it, says what it notices, and asks what you are building.
+- Do what the step says. When you stop typing, the instructor runs the program and looks by
+  itself. **Check my work** asks for a look at once.
+- **Next step** moves on when you have finished a step and nothing happened by itself.
+- **I need a hint** asks for a hint: three presses, each saying more, as described above.
+- **Stop** drops a reply that is taking too long.
+- Hover a marked line and choose **Show me** to see the places a hint connects. **Show me**
+  on a hint's card, or in the note under the line, does the same.
 - Paste a screenshot into the chat, drop an image on it, or choose the paperclip, to show
   the instructor anything Brain cannot open by itself.
 - The conversation is kept with the project folder and comes back when you reopen it.
   **End the lesson**, one of the buttons at the top of the panel, clears it and the hints.
 
-One tip. Brain's hints are comments to VS Code, so VS Code opens its own Comments panel
-whenever a file with hints is opened. If that gets in the way, set `comments.openView` to
-`never`.
+One tip. Brain's notes under lines are comments to VS Code, so VS Code opens its own
+Comments panel at the bottom when it sees them. It lists the same hints and can simply be
+closed. To stop it opening on its own, run **Brain: Keep the Comments panel closed** from
+the Command Palette; Brain tells you so the first time it pins a hint.
 
 ## Settings
 
@@ -246,12 +276,12 @@ whenever a file with hints is opened. If that gets in the way, set `comments.ope
 |---|---|---|
 | `brain.apiUrl` | | The address of the model service, including its version path. Set it with **Choose the model**. |
 | `brain.model` | | The name of the model to ask, as the service writes it. |
-| `brain.autoReview` | `true` | Have the instructor look at your work by itself after you stop typing, or run a command. |
+| `brain.autoReview` | `true` | After you stop typing, or run a command in the terminal, have the instructor run your program and look at your work by itself. |
 | `brain.thinking` | `true` | Let the model think before answering. Replies take longer but can be much better: without it, one model blamed a bug that did not exist. The thinking is shown live while it goes on. Switch it off for a quicker, shallower reply. |
 | `brain.vision` | `true` | Show the instructor a picture of your page with each look at your work, so that it can see what you see. A picture you paste in is sent whatever this is set to. |
 | `brain.pageAddress` | | Where your page is shown when it runs on a server of its own, such as `http://localhost:3000`. Leave it empty for Brain to open the HTML file in your project itself. |
 | `brain.browserPath` | | The program that opens your page for its picture. Leave it empty for Brain to find Edge or Chrome by itself. |
-| `brain.runOnCheck` | `true` | When you choose **Check my work** and the instructor has said how to build and run your program, have Brain build and run it first, and show the instructor what it printed and drew. It changes nothing of yours. |
+| `brain.runOnCheck` | `true` | Before the instructor looks at your work, have Brain save your open files, then build and run your program, and show the instructor what it printed and drew. It changes nothing else of yours. |
 
 ## Your code, your pictures and your key
 
@@ -272,49 +302,53 @@ own page, and your own program's window, is ever captured.
 
 ## Try it without a model
 
-Run **Brain: Show the sample lesson (no model needed)** from the Command Palette. It pins
-five hand-written hints on `sample/todo.js`, and is a quick way to see the pins and the
-focus window.
+Run **Brain: Show the sample lesson (no model needed)** from the Command Palette. It marks
+five places in `sample/todo.js`, each with a note that says what is the matter and what to
+do, and is a quick way to see the marks, the notes and the Show me window.
 
 ## Development
 
 ```
-src/contract/    The format hints are written in, and the matching that keeps a hint on its line.
-src/instructor/  The instructor: its rules, how it reads your work, how it photographs the page and runs your program, what it is told about your computer, the turn loop, the model connection.
-src/display/     Everything that draws: the chat panel, the pins in the editor, the focus window.
-sample/          The small program the sample lesson teaches on.
-demo/            A whole lesson with nobody at the keyboard, for taking pictures.
-smoke/           A check of the extension inside a real VS Code window.
-support/         A stand-in model service, so that everything around the model can be tested without a key.
-tools/           Commands behind the npm scripts.
-docs/            Pictures and the transcript of the lesson shown above.
+src/contract/     The format hints are written in, where a hint's marker goes, the matching that keeps a hint on its line, and the steps of a project.
+src/instructor/   The instructor: its rules, how it reads your work, how it photographs the page and runs your program, what it is told about your computer, the turn loop, the model connection.
+src/display/      Everything that draws: the chat panel, the marks and notes in the editor, the Show me window.
+sample/           The small program the sample lesson teaches on.
+demo/             A whole lesson with nobody at the keyboard, for taking pictures.
+smoke/            A check of the extension inside a real VS Code window.
+support/          A stand-in model service, so that everything around the model can be tested without a key.
+tools/            Commands behind the npm scripts.
+docs/             Pictures and the transcript of the lesson shown above.
 ```
 
 Checks:
 
 - `npm test`: the unit tests.
 - `npm run smoke`: runs the extension in a real VS Code window against the stand-in model,
-  and reports what worked. It builds a C++ program with Microsoft's compiler when there is
-  one, runs a Python program that draws on the terminal, and photographs a test window.
-  Takes a few minutes; leave the window alone.
+  and reports what worked. It checks that a hint marks the line the change goes on, builds
+  a C++ program with Microsoft's compiler when there is one, runs a Python program that
+  draws on the terminal, and photographs a test window. Takes a few minutes; leave the
+  window alone. With `BRAIN_PICTURES=1` it also takes pictures of the window into
+  `build/smoke-*.png`.
 - `npm run try -- <address> <model> "<what you want to build>" [folder]`: asks a real model
   for a first step, and prints what came back. With `BRAIN_TRY_CHECK=1` it asks for a check
   of the folder's work instead. When the folder has a web page, a picture of it goes too,
   and the instructor is always told what is installed on the computer.
-- `npm run preview`: writes the focus window and the chat panel as plain pages to
+- `npm run preview`: writes the panel and the Show me window as plain pages to
   `build/preview/`.
 - `BRAIN_API_KEY=<key> npm run demo -- <address> <model>`: runs a whole lesson against a real
   model with nobody at the keyboard, and pauses after each step. With
   `powershell -ExecutionPolicy Bypass -File demo/pictures.ps1` in a second terminal, a
-  picture is taken at each pause, into `build/demo/`. Writing a file `build/demo/stop` ends
-  the lesson. This is how the pictures above were made.
+  picture is taken at each pause, into `build/demo/`. `BRAIN_GOAL="..."` says what is built;
+  `BRAIN_STUCK_AT=3` has the learner press the hint button three times before step 3.
+  Writing a file `build/demo/stop` ends the lesson. This is how the pictures above were
+  made.
 
 To work on the extension, run `npm install` once and press `F5`: a second VS Code window
 opens with Brain in it.
 
-A release is made by pushing a tag such as `v0.4.1`. The tests run, the package is built,
-and a GitHub release is published with the `.vsix` attached. What changed goes in
-[CHANGELOG.md](CHANGELOG.md) first.
+A release is made by pushing a tag such as `v0.5.1`. The tests run, the package is built,
+and a GitHub release is published with the `.vsix` attached, described by that version's
+section of [CHANGELOG.md](CHANGELOG.md). What changed goes there first.
 
 ## Status
 
@@ -323,8 +357,12 @@ This is an early version.
 - It has been tried on Windows with VS Code 1.148, against Qwen served from a home server,
   and against the stand-in model. The other services speak the same format, but have not
   been tried.
-- How well it teaches depends on the model. The rules ask for small, explained steps, but a
-  model can be briefer than a beginner needs.
+- How well it teaches depends on the model. The rules ask for small, explained steps with
+  four parts each, and for each change to be marked where it goes, but a model can do less.
+  When a reply comes without the block that marks the places, Brain asks the model for it.
+  In the lesson above, the instructor replaced its list of steps several times as it went,
+  with five steps at one point and seven at another (the panel shows the latest); and it
+  once marked three hints on one line. Brain shows one marker per line.
 - A good reply takes time. A model that thinks first, which is what gives the careful
   answers, can take 40 seconds a reply on a home server, and more on a big project. The
   thinking is shown live, so the wait is not a silent one.
@@ -336,6 +374,9 @@ This is an early version.
   tried to be sure. A window is photographed on Windows only.
 - The instructor is told which compilers are on the computer by looking in the usual places
   and on the PATH. One installed somewhere unusual has to be pointed out in the lesson.
+- What the instructor is shown about the project still has fixed limits. A project with
+  many large files will reach them; making that work for a project of any size is the next
+  piece of work.
 - It is not on the Marketplace yet. Install it from the release file.
 
 Problems and ideas are welcome in [Issues](https://github.com/woolcoxm/VisualCodeBrains/issues).

@@ -17,7 +17,9 @@ export const MOCK_WAITING_TITLE = 'A file for later';
 export const MOCK_RUN_FILE = 'grid.py';
 
 const brain = (body: object): string => `\`\`\`brain\n${JSON.stringify(body)}\n\`\`\``;
-const block = (hints: unknown, run: object): string => brain({ hints, ...run });
+/** The steps of the project, as the stand-in lays them out. */
+const PLAN = { steps: ['Add a branch for the new command', 'Read the number after it', 'Mark that to-do as done', 'Call the printer at the end'], done: 0 };
+const block = (hints: unknown, run: object): string => brain({ hints, plan: PLAN, ...run });
 
 /** What the stand-in says when a picture came with the request. */
 export const MOCK_SEEN_PICTURE = 'A picture came with this message:';
@@ -49,7 +51,7 @@ export function mockReply(call: MockCall, index: number): string {
         body: 'A new command starts where the others are told apart.',
         spots: [{ file: 'sample/todo.js', text: 'if (args[0] === "add") {', token: 'args[0] === "add"', tag: 'the branch to copy' }],
       },
-      { kind: 'task', title: MOCK_WAITING_TITLE, body: 'Not yet.', spots: [{ file: 'done.js', text: '' }] },
+      { kind: 'task', title: MOCK_WAITING_TITLE, body: 'Not yet.', spots: [{ file: 'done.js', text: '', where: 'file' }] },
     ], run)}`;
   }
   return 'Good: the new branch is in. Last step: call the printer once, at the very end. It is right when every to-do is printed.\n\n' +
@@ -57,8 +59,9 @@ export function mockReply(call: MockCall, index: number): string {
       {
         kind: 'task',
         title: MOCK_LATER_PINNED,
-        body: 'One call, after the branch.',
-        spots: [{ file: 'sample/todo.js', text: 'printTodos(todos);', token: 'printTodos' }],
+        body: 'One call, under the last line.',
+        // A new line under the last line of the file: the marker goes on the empty line under it when there is one.
+        spots: [{ file: 'sample/todo.js', text: 'printTodos(todos);', where: 'below' }],
       },
     ], run);
 }

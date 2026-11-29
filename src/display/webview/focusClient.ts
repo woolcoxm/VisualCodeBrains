@@ -178,18 +178,22 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
     item.style.setProperty('--arrow', ARROW_COLORS[index % ARROW_COLORS.length]);
   });
 
-  diagram.addEventListener('click', (event) => {
+  // A click on a line of code, or on a button that names one, puts the learner's editor at that line.
+  document.querySelector('.focus')?.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target : undefined;
     const block = target?.closest<HTMLElement>('.block');
-    if (!target || !block) {
-      return;
-    }
-    const jump = target.closest<HTMLElement>('.jump');
+    const jump = target?.closest<HTMLElement>('.jump');
     if (jump) {
-      openInEditor(block.dataset.file, Number(jump.dataset.line));
+      const file = jump.dataset.file ?? block?.dataset.file;
+      if (file) {
+        openInEditor(file, Number(jump.dataset.line));
+      }
       return;
     }
-    const row = target.closest<HTMLElement>('.ln');
+    if (!block) {
+      return;
+    }
+    const row = target?.closest<HTMLElement>('.ln');
     if (row) {
       openInEditor(block.dataset.file, Number(row.dataset.ln), row.dataset.col ? Number(row.dataset.col) : undefined);
     }

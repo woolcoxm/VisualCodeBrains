@@ -121,7 +121,7 @@ export class FocusPanel implements vscode.Disposable {
         nonce: randomBytes(16).toString('hex'),
         renderId: this.rendered,
       });
-      this.panel.title = `${KINDS[hint.kind].icon} ${hint.title}`;
+      this.panel.title = `${KINDS[hint.kind].label}: ${hint.title}`;
       this.shown = onScreen;
     }
     this.hint = hint;

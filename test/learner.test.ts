@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { contentAfter, problemWith, readLearnerMove } from '../demo/learner';
+import { contentAfter, offKeyAnswer, problemWith, readLearnerMove } from '../demo/learner';
 
 test('a learner that changed a file gives its name and the whole file', () => {
   assert.deepEqual(
@@ -27,6 +27,33 @@ test('an answer with nothing usable in it is nothing, not a guess', () => {
   assert.equal(readLearnerMove('', 'index.html'), undefined);
   assert.equal(readLearnerMove('```\n   \n```', ''), undefined);
   assert.equal(readLearnerMove('I am not sure what to do.', ''), undefined);
+});
+
+test('a first file that is to be empty is a file, however the empty block is written, and an empty block is never taken for a file the learner already has', () => {
+  assert.deepEqual(readLearnerMove('FILE: matrix.py\n```\n```', ''), { kind: 'file', file: 'matrix.py', content: '' });
+  // A model asked for an empty file gives the label alone, or opens a block it never closes.
+  assert.deepEqual(readLearnerMove('FILE: matrix.py', ''), { kind: 'file', file: 'matrix.py', content: '' });
+  assert.deepEqual(readLearnerMove('FILE: matrix.py\n```\n', ''), { kind: 'file', file: 'matrix.py', content: '' });
+  assert.equal(readLearnerMove('```\n   \n```', 'index.html'), undefined, 'taking it for the file would empty that file');
+  assert.equal(readLearnerMove('EDIT: index.html\nFIND:\n```\nREPLACE:\n', 'index.html'), undefined, 'a block with nothing in it changes nothing');
+});
+
+test('a label the learner wrote inside the block is not part of the file', () => {
+  // A model often wraps its whole answer in the block, label and all.
+  assert.deepEqual(readLearnerMove('```\nFILE: matrix.py\nprint("hello")\n```', ''), { kind: 'file', file: 'matrix.py', content: 'print("hello")\n' });
+  assert.deepEqual(readLearnerMove('FILE: matrix.py\n```\nFILE: matrix.py\n```', ''), { kind: 'file', file: 'matrix.py', content: '' });
+});
+
+test('the line about running is not taken for an answer when nothing was asked about it', () => {
+  const line = { kind: 'say' as const, text: 'I ran it with Check my work. I cannot see the screen myself.' };
+  assert.match(offKeyAnswer(line, 'Click New File, type matrix.py and press Enter.') ?? '', /did not ask you to run anything/);
+  assert.equal(offKeyAnswer(line, 'Run it and tell me what you see.'), undefined, 'that is what the line is for');
+  assert.equal(offKeyAnswer(line, 'Do you see the characters in green?'), undefined);
+  assert.equal(offKeyAnswer({ kind: 'say', text: 'I think the loop stops too early.' }, 'Run it.'), undefined, 'an ordinary answer is always an answer');
+  // A description of the learner's situation is not a step done.
+  assert.match(offKeyAnswer({ kind: 'say', text: 'I have no file yet.' }, '**What to do**\n1. Click New File.') ?? '', /gave you a step to do/);
+  assert.equal(offKeyAnswer({ kind: 'say', text: 'I have no file yet.' }, 'Do you have a file yet?'), undefined, 'that was a question');
+  assert.equal(offKeyAnswer({ kind: 'say', text: 'The background is red.' }, '**What to do**\n1. Look at the page. What color is it?\n2. Tell me.'), undefined, 'a step can end in a question');
 });
 
 test('a change to a file the learner already has is one place in it: the lines found, and the lines that take their place', () => {

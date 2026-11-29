@@ -18,11 +18,11 @@ if (!apiUrl || !model) {
   process.exit(2);
 }
 
-// Notes from an earlier run would make the lesson rush past its pauses.
+// Notes from an earlier run would make the lesson rush past its pauses, or end at once.
 const pictures = path.join(__dirname, '..', '..', 'build', 'demo');
 if (existsSync(pictures)) {
   for (const name of readdirSync(pictures, { recursive: true })) {
-    if (String(name).endsWith('.done') || name === 'finish') {
+    if (String(name).endsWith('.done') || /^(finish|stop)$/.test(String(name).split(path.sep).pop() ?? '')) {
       rmSync(path.join(pictures, String(name)), { force: true });
     }
   }

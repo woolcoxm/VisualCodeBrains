@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { startMockModel } from '../support/mockModel';
 import { askModel, completionsUrl, listModels, ModelError, picturePart, refusesPictures, textOf } from '../src/instructor/model';
@@ -68,6 +70,34 @@ test('a service that cannot be reached is reported in plain words', async () => 
     askModel(settings(gone), [{ role: 'user', content: 'hello' }], () => {}, signal()),
     (error: unknown) => error instanceof ModelError && /could not reach/.test(error.message) && /online/.test(error.advice ?? ''),
   );
+});
+
+test('a request too long for the model is said to be that, in so many words, with what to do about it', async () => {
+  const said: string[] = [
+    'This model\'s maximum context length is 131072 tokens. However, you requested 140000 tokens.',
+    'Input length exceeds context window',
+    'prompt is too long: 25000 tokens > 20000 maximum',
+  ];
+  const server = createServer((_request, response) => {
+    response.writeHead(400, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ error: { message: said[asked] } }));
+  });
+  let asked = 0;
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address() as AddressInfo;
+    for (const message of said) {
+      await assert.rejects(
+        askModel(settings(`http://127.0.0.1:${port}/v1`), [{ role: 'user', content: 'hello' }], () => {}, signal()),
+        (error: unknown) => error instanceof ModelError && error.status === 400 && /too long for this model to take in at once/.test(error.advice ?? '')
+          && !/model name may be wrong/.test(error.advice ?? ''),
+        message,
+      );
+      asked += 1;
+    }
+  } finally {
+    server.close();
+  }
 });
 
 test('the model is left to think unless it is asked not to, and then it is asked politely', async () => {

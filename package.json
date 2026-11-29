@@ -2,7 +2,7 @@
   "name": "brain",
   "displayName": "Brain",
   "description": "A coding instructor that guides you through building a project and pins hints to your code, without ever writing it for you.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "woolc",
   "license": "MIT",
   "repository": {
@@ -52,7 +52,7 @@
       },
       {
         "command": "brain.toggleAutoReview",
-        "title": "Brain: Pause or resume automatic looks",
+        "title": "Brain: Pause or resume watching for changes",
         "icon": "$(debug-pause)"
       },
       {
@@ -62,17 +62,29 @@
       },
       {
         "command": "brain.endLesson",
-        "title": "Brain: End the lesson and clear hints",
+        "title": "Brain: End the lesson",
         "icon": "$(clear-all)"
       },
       {
         "command": "brain.openFocus",
-        "title": "Brain: Open a hint in the focus window"
+        "title": "Brain: Show a hint in the Show me window"
       },
       {
         "command": "brain.focusHint",
-        "title": "Brain: Show me the connected code",
+        "title": "Brain: Show me",
         "icon": "$(eye)"
+      },
+      {
+        "command": "brain.checkWork",
+        "title": "Brain: Check my work"
+      },
+      {
+        "command": "brain.askHint",
+        "title": "Brain: I need a hint"
+      },
+      {
+        "command": "brain.closeCommentsPanel",
+        "title": "Brain: Keep the Comments panel closed"
       }
     ],
     "viewsContainers": {
@@ -97,6 +109,14 @@
       "commandPalette": [
         {
           "command": "brain.focusHint",
+          "when": "false"
+        },
+        {
+          "command": "brain.checkWork",
+          "when": "false"
+        },
+        {
+          "command": "brain.askHint",
           "when": "false"
         }
       ],
@@ -144,7 +164,7 @@
           "type": "boolean",
           "scope": "application",
           "default": true,
-          "description": "Have the instructor look at your work on its own after you stop typing, or run a command in the terminal."
+          "description": "Have the instructor run your program and look at your work on its own after you stop typing, or run a command in the terminal."
         },
         "brain.thinking": {
           "type": "boolean",
@@ -174,7 +194,7 @@
           "type": "boolean",
           "scope": "application",
           "default": true,
-          "description": "When you choose Check my work and the instructor has said how to build and run your program, have Brain build and run it first, in a terminal you can see, and show the instructor what it printed and drew. It changes nothing of yours. Brain refuses a command that it thinks could delete files or change how the computer works."
+          "description": "Before the instructor looks at your work, have Brain save your open files, then build and run your program, and show the instructor what it printed and drew. It changes nothing else of yours."
         }
       }
     }

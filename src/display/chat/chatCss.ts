@@ -6,7 +6,9 @@ const kindColours = (Object.entries(KINDS) as [string, { color: string }][])
 
 /**
  * Styles for the chat panel. Colours come from VS Code's theme, and each one has a
- * fallback so that the same panel can be previewed in a plain browser.
+ * fallback so that the same panel can be previewed in a plain browser. The words are a
+ * little larger than VS Code's own: they are meant to be read by someone who is also
+ * reading code for the first time.
  */
 export const CHAT_CSS = `
 * { box-sizing: border-box; }
@@ -15,7 +17,8 @@ body {
   color: var(--vscode-foreground, #cccccc);
   background: var(--vscode-sideBar-background, var(--vscode-editor-background, #1e1e1e));
   font-family: var(--vscode-font-family, system-ui, sans-serif);
-  font-size: var(--vscode-font-size, 13px);
+  font-size: calc(var(--vscode-font-size, 13px) * 1.12);
+  line-height: 1.5;
 }
 button {
   font: inherit;
@@ -27,7 +30,8 @@ button {
   cursor: pointer;
 }
 button:disabled { opacity: 0.45; cursor: default; }
-button[hidden] { display: none; }
+/* Anything hidden stays hidden, whatever layout its own rule gives it: the box for a picture waiting to be sent is laid out as a row, and would show otherwise. */
+[hidden] { display: none !important; }
 button:focus-visible, textarea:focus-visible { outline: 1px solid var(--vscode-focusBorder, #007fd4); outline-offset: -1px; }
 code {
   font-family: var(--vscode-editor-font-family, Consolas, monospace);
@@ -36,20 +40,20 @@ code {
   padding: 1px 4px;
   border-radius: 3px;
 }
+.quiet { color: var(--vscode-descriptionForeground, #9d9d9d); font-weight: normal; }
 .chat { display: flex; flex-direction: column; height: 100%; }
 
 .chat-head {
   flex: none;
-  padding: 8px 12px 6px;
+  padding: 8px 12px 8px;
   border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
 }
 .goal {
-  font-size: 12px;
   font-weight: 600;
   line-height: 1.35;
   overflow: hidden;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
 }
 .goal:empty { display: none; }
@@ -57,8 +61,9 @@ code {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 16px;
-  font-size: 11px;
+  min-height: 18px;
+  margin-top: 2px;
+  font-size: 0.92em;
   color: var(--vscode-descriptionForeground, #9d9d9d);
 }
 .status::before {
@@ -72,8 +77,28 @@ code {
 .status[data-state="thinking"]::before { background: var(--vscode-charts-blue, #4fa6ff); animation: pulse 1s ease-in-out infinite; }
 .status[data-state="error"]::before { background: var(--vscode-charts-red, #f14c4c); }
 .status[data-state="unconfigured"]::before { background: var(--vscode-charts-orange, #e0a15a); }
-.status .link { margin-left: auto; font-size: 11px; }
+.status .link { margin-left: auto; font-size: inherit; }
 @keyframes pulse { 50% { opacity: 0.25; } }
+
+/* The steps of the project, and how far the learner has got: always at the top, so the way ahead is never out of sight. */
+.project {
+  margin-top: 8px;
+  padding: 7px 10px 8px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  border-radius: 6px;
+  background: var(--vscode-editor-background, #1e1e1e);
+}
+.project-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 0.95em; }
+.project-head .quiet { font-size: 0.95em; }
+.steps { list-style: none; margin: 4px 0 0; padding: 0; font-size: 0.95em; }
+.steps li { display: flex; align-items: flex-start; gap: 7px; padding: 2px 6px; border-radius: 4px; margin: 0 -6px; }
+.steps .mark { flex: none; width: 1em; text-align: center; }
+.steps .done { color: var(--vscode-descriptionForeground, #9d9d9d); }
+.steps .done .mark { color: var(--vscode-testing-iconPassed, #89d185); }
+.steps .now { font-weight: 600; background: var(--vscode-list-activeSelectionBackground, #04395e); }
+.steps .now .mark { color: var(--vscode-charts-blue, #4fa6ff); }
+.steps .later .mark { color: var(--vscode-descriptionForeground, #9d9d9d); }
+.steps .more { color: var(--vscode-descriptionForeground, #9d9d9d); padding-left: 1.9em; font-size: 0.95em; }
 
 .thread {
   flex: 1;
@@ -95,13 +120,10 @@ code {
 }
 .bubble p { margin: 0 0 6px; }
 .bubble p:last-child { margin-bottom: 0; }
-.msg.note { align-items: center; }
 .msg.note .bubble {
-  padding: 6px 10px;
+  padding: 4px 0;
   background: none;
-  color: var(--vscode-descriptionForeground, #9d9d9d);
-  font-size: 12px;
-  line-height: 1.5;
+  color: var(--vscode-descriptionForeground, #c8c8c8);
 }
 .msg.learner { align-items: flex-end; }
 .msg.learner .bubble {
@@ -112,13 +134,17 @@ code {
 }
 .msg.learner.action .bubble {
   white-space: normal;
-  font-size: 12px;
+  font-size: 0.95em;
+  padding: 3px 10px;
+  border-radius: 10px;
   background: var(--vscode-button-secondaryBackground, #3a3d41);
   color: var(--vscode-button-secondaryForeground, #ffffff);
 }
+/* What the instructor says stands out with a bar of its own, as a lesson does from the learner's words. */
 .msg.teacher .bubble {
-  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
-  background: var(--vscode-input-background, #3c3c3c);
+  border-left: 3px solid var(--vscode-charts-blue, #4fa6ff);
+  background: var(--vscode-editor-background, #1e1e1e);
+  border-radius: 0 6px 6px 0;
 }
 pre.code-block {
   margin: 6px 0;
@@ -131,39 +157,46 @@ pre.code-block {
   overflow-x: auto;
 }
 pre.code-block code { background: none; padding: 0; font-size: inherit; }
-.bubble ul, .bubble ol { margin: 4px 0 6px; padding-left: 20px; }
-.bubble li { margin: 2px 0; }
-.bubble h4 { margin: 12px 0 4px; font-size: 1.04em; font-weight: 700; line-height: 1.35; }
+.bubble ul, .bubble ol { margin: 4px 0 6px; padding-left: 22px; }
+.bubble li { margin: 3px 0; }
+.bubble h4 { margin: 12px 0 4px; font-size: 1.02em; font-weight: 700; line-height: 1.35; }
 .bubble h4:first-child { margin-top: 0; }
 .thinking { color: var(--vscode-descriptionForeground, #9d9d9d); font-style: italic; }
+/* Brain's own last word on a reply: what to press next. */
+.what-next {
+  padding: 5px 10px;
+  font-size: 0.95em;
+  color: var(--vscode-descriptionForeground, #bbbbbb);
+}
 
 /* A run of the program Brain made to look at it. */
 .msg.run {
   border-left: 3px solid var(--vscode-charts-blue, #4fa6ff);
-  background: #252526;
-  border-radius: 4px;
+  background: var(--vscode-editor-background, #1e1e1e);
+  border-radius: 0 6px 6px 0;
   padding: 6px 10px 7px;
 }
-.run-head { font-size: 11px; color: var(--vscode-descriptionForeground, #9d9d9d); display: flex; gap: 6px; }
+.run-head { font-size: 0.92em; color: var(--vscode-descriptionForeground, #9d9d9d); display: flex; flex-wrap: wrap; gap: 6px 10px; }
 .run-head b { color: var(--vscode-charts-blue, #6fb6ff); font-weight: 600; }
-.run-step { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-top: 4px; }
+.run-step { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 4px; }
 .run-step code { background: none; padding: 0; color: var(--vscode-charts-blue, #6fb6ff); }
-.run-step .how { font-size: 11px; color: var(--vscode-descriptionForeground, #9d9d9d); }
+.run-step .how { font-size: 0.92em; color: var(--vscode-descriptionForeground, #9d9d9d); }
 .run-output {
   margin: 6px 0 0;
   padding: 5px 8px;
   background: #1e1e1e;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.25));
   border-radius: 3px;
-  font: 12px/1.45 var(--vscode-editor-font-family, Consolas, monospace);
+  font: 0.95em/1.45 var(--vscode-editor-font-family, Consolas, monospace);
   color: var(--vscode-editor-foreground, #d4d4d4);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 180px;
+  max-height: 200px;
   overflow: hidden;
 }
 
 /* The model's private thinking: live while it goes on, with only its latest lines in view; folded away afterwards. */
-.thought { font-size: 11px; color: var(--vscode-descriptionForeground, #9d9d9d); }
+.thought { font-size: 0.9em; color: var(--vscode-descriptionForeground, #9d9d9d); }
 .thought summary { cursor: pointer; font-style: italic; }
 .thought summary:hover { color: var(--vscode-foreground, #cccccc); }
 .thought .quiet { margin-left: 6px; }
@@ -172,7 +205,7 @@ pre.code-block code { background: none; padding: 0; font-size: inherit; }
   margin-top: 4px;
   padding: 5px 9px;
   border-left: 2px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
-  font-size: 11px;
+  font-size: 0.95em;
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -183,28 +216,23 @@ pre.code-block code { background: none; padding: 0; font-size: inherit; }
 .thought[open] .thought-text { max-height: 360px; overflow-y: auto; }
 
 ${kindColours}
+/* A hint: what kind it is, the change itself, then the whole instruction for that place. */
 .card {
   border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
   border-left: 3px solid var(--kind, #4fa6ff);
-  border-radius: 4px;
-  padding: 6px 9px;
-  background: color-mix(in srgb, var(--kind) 7%, transparent);
+  border-radius: 0 6px 6px 0;
+  padding: 7px 10px 8px;
+  background: color-mix(in srgb, var(--kind) 8%, var(--vscode-editor-background, #1e1e1e));
 }
-.card-head { display: flex; align-items: baseline; gap: 8px; }
-.badge {
-  flex: none;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  color: var(--kind);
-}
-.card-title { font-weight: 600; }
-.card-body { margin-top: 4px; font-size: 12px; line-height: 1.45; }
-.card-body p { margin: 0 0 4px; }
-.card-wait { margin-top: 4px; font-size: 11px; font-style: italic; color: var(--vscode-descriptionForeground, #9d9d9d); }
-.card-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 5px; font-size: 11px; }
+.card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.card-kind { font-weight: 600; color: var(--kind); white-space: nowrap; }
+.card-place { font-size: 0.9em; color: var(--vscode-descriptionForeground, #9d9d9d); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-title { margin-top: 2px; font-weight: 600; overflow-wrap: anywhere; }
+.card-body { margin-top: 3px; font-size: 0.98em; line-height: 1.5; }
+.card-body p { margin: 0 0 5px; }
+.card-body p:last-child { margin-bottom: 0; }
+.card-wait { margin-top: 4px; font-size: 0.92em; color: var(--vscode-descriptionForeground, #aaaaaa); }
+.card-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; font-size: 0.95em; }
 .link { color: var(--vscode-textLink-foreground, #4fa6ff); font-size: inherit; }
 .link:hover { text-decoration: underline; }
 .problem {
@@ -213,10 +241,10 @@ ${kindColours}
   border-radius: 4px;
   border: 1px solid var(--vscode-errorForeground, #f48771);
   color: var(--vscode-errorForeground, #f48771);
-  font-size: 12px;
+  font-size: 0.95em;
   line-height: 1.45;
 }
-.quiet { border-color: var(--vscode-panel-border, rgba(128, 128, 128, 0.35)); color: var(--vscode-descriptionForeground, #9d9d9d); }
+.problem.quiet { border-color: var(--vscode-panel-border, rgba(128, 128, 128, 0.35)); color: var(--vscode-descriptionForeground, #9d9d9d); }
 
 .composer {
   flex: none;
@@ -228,13 +256,17 @@ ${kindColours}
 }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .btn {
-  padding: 3px 9px;
-  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 4px;
   white-space: nowrap;
   background: var(--vscode-button-secondaryBackground, #3a3d41);
   color: var(--vscode-button-secondaryForeground, #ffffff);
 }
 .btn:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground, #45494e); }
+/* The button that asks for a hint is the way out when stuck, so it is coloured, and warmer as the hints grow. */
+.btn.hint { background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #ffffff); }
+.btn.hint:hover:not(:disabled) { background: var(--vscode-button-hoverBackground, #1177bb); }
+.btn.hint[data-level="2"] { background: var(--vscode-charts-orange, #e0a15a); color: #1e1e1e; }
 .btn.stop {
   background: var(--vscode-errorBackground, #5a1d1d);
   color: var(--vscode-errorForeground, #f48771);

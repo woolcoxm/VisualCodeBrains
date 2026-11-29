@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { ChatItem, ChatPort, ChatStatus, RunCard, Thinking, TurnResult } from '../../contract/chat';
+import type { Plan } from '../../contract/plan';
 import { CHAT_CSS } from './chatCss';
-import { renderChatItem, renderChatPage } from './chatHtml';
+import { hintButton, renderChatItem, renderChatPage, renderPlan } from './chatHtml';
 
 /** What the learner did in the panel. `picture` is a picture they sent with their words, as its own data address. */
 export type ChatAction =
@@ -19,15 +20,17 @@ type TeacherItem = Extract<ChatItem, { kind: 'teacher' }>;
 const REDRAW_EVERY_MS = 80;
 const STATUS_TEXT: Record<ChatStatus, string> = {
   idle: 'Ready. Type what you want to build',
-  thinking: 'Thinking…',
+  thinking: 'Thinking',
   error: 'Something went wrong',
   unconfigured: 'No model chosen yet',
 };
+/** What the status line says while nothing is happening in a lesson. */
+const IN_LESSON = 'Watching for your changes';
 const WELCOME = [
-  '**Brain guides you through building a project, one step at a time, and never writes the code for you.**',
-  'Type what you want to build below and press Enter. Hints get pinned to your lines as you go.',
-  'Or choose **Check my work** to have the code you have open looked at first.',
-  'Brain takes a picture of your page to show the instructor what you see. To show it anything else, paste a picture here or choose the paperclip.',
+  '**Brain guides you through building a project, one small step at a time, and never writes the code for you.**',
+  'Type what you want to build in the box below and press Enter.',
+  'Or choose **Check my work** to start with the code you have open.',
+  'Brain can look at pictures. To show it something on your screen, paste a picture here or choose the paperclip.',
 ].join('\n\n');
 
 /**
@@ -41,12 +44,16 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
   onAction: ((action: ChatAction) => void) | undefined;
   /** How many messages the panel's page has put on screen, as the page itself reports. */
   lastReport: { items: number } | undefined;
+  /** What the status line says while nothing is happening in a lesson. It says whether the instructor is watching for changes. */
+  idleInLesson = IN_LESSON;
 
   private view: vscode.WebviewView | undefined;
   private items: ChatItem[] = [];
   private goal = '';
   private state: ChatStatus = 'idle';
   private nextId = 1;
+  private planShown: Plan | undefined;
+  private hintLevel = 0;
   private readonly drawn = new Set<string>();
   private readonly toRedraw = new Set<string>();
   private redrawTimer: NodeJS.Timeout | undefined;
@@ -79,11 +86,13 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
     if (this.items.length === 0 && !this.goal) {
       this.welcome();
     }
-    this.send({ type: 'setup', goal: this.goal });
+    this.send({ type: 'setup', goal: this.goal, started: this.goal !== '' });
     for (const item of this.items) {
       this.draw(item);
     }
-    this.send({ type: 'status', state: this.state, text: STATUS_TEXT[this.state] });
+    this.send({ type: 'plan', html: renderPlan(this.planShown) });
+    this.send({ type: 'hint', label: hintButton(this.hintLevel), level: this.hintLevel });
+    this.send({ type: 'status', state: this.state, text: this.textFor(this.state) });
   }
 
   /** Brings the panel to the front. */
@@ -97,7 +106,7 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
     this.drawn.clear();
     this.toRedraw.clear();
     this.send({ type: 'clear' });
-    this.send({ type: 'setup', goal });
+    this.send({ type: 'setup', goal, started: goal !== '' });
     if (!goal) {
       this.welcome();
     }
@@ -105,7 +114,7 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
 
   setGoal(goal: string): void {
     this.goal = goal;
-    this.send({ type: 'setup', goal });
+    this.send({ type: 'setup', goal, started: goal !== '' });
   }
 
   show(goal: string, history: readonly { role: string; content: string }[]): void {
@@ -126,7 +135,17 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
   }
 
   ran(run: RunCard): void {
-    this.push({ id: this.id(), kind: 'run', ...run });
+    const item: ChatItem = { id: this.id(), kind: 'run', ...run };
+    // The program is run before the instructor says anything about it, so the account of
+    // the run goes above the reply that is still to come.
+    const last = this.items[this.items.length - 1];
+    const waiting = last?.kind === 'teacher' && last.state === 'streaming' && !last.text ? last : undefined;
+    if (waiting) {
+      this.items.splice(this.items.length - 1, 0, item);
+    } else {
+      this.items.push(item);
+    }
+    this.draw(item, waiting?.id);
   }
 
   begin(): string {
@@ -171,7 +190,17 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
 
   status(state: ChatStatus, text?: string): void {
     this.state = state;
-    this.send({ type: 'status', state, text: text ?? STATUS_TEXT[state] });
+    this.send({ type: 'status', state, text: text ?? this.textFor(state) });
+  }
+
+  plan(plan: Plan | undefined): void {
+    this.planShown = plan;
+    this.send({ type: 'plan', html: renderPlan(plan) });
+  }
+
+  hint(level: number): void {
+    this.hintLevel = Math.min(Math.max(level, 0), 2);
+    this.send({ type: 'hint', label: hintButton(this.hintLevel), level: this.hintLevel });
   }
 
   dispose(): void {
@@ -179,6 +208,11 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
       clearTimeout(this.redrawTimer);
     }
     this.disposables.forEach((disposable) => disposable.dispose());
+  }
+
+  /** What the status line says for a state when nothing more particular is said. */
+  private textFor(state: ChatStatus): string {
+    return state === 'idle' && this.goal ? this.idleInLesson : STATUS_TEXT[state];
   }
 
   private reply(id: string): TeacherItem | undefined {
@@ -221,8 +255,9 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
     this.draw(item);
   }
 
-  private draw(item: ChatItem): void {
-    this.send({ type: 'item', html: renderChatItem(item) });
+  /** Puts a message on screen: above the message named in `before`, when it is new and that one is there. */
+  private draw(item: ChatItem, before?: string): void {
+    this.send({ type: 'item', html: renderChatItem(item), before });
   }
 
   /** Puts the latest text of replies that are still arriving on screen. */

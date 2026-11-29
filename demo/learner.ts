@@ -18,11 +18,17 @@ const LEARNER_RULES = `You are learning to code for the first time, with an inst
 
 Your instructor has just written to you. Follow it to the letter, and do nothing it did not ask for: no extra tags, no extra lines, no improvements, nothing to make it nicer. If it showed you the shape of something, use exactly that shape. If you are unsure, do the part you understood and nothing else.
 
-Your file is a web page, not a listing of one: when you give lines of it, give them exactly as they belong in the file. Never write line numbers in front of them, even when your instructor talks about lines by number.
+Your file is code, not a listing of one: when you give lines of it, give them exactly as they belong in the file. Never write line numbers in front of them, even when your instructor talks about lines by number.
+
+You cannot run anything, and you cannot see a screen. Never say what a program printed or showed as if you had seen it. Only when your instructor asks you to run the program, or to say what it shows, answer with exactly this line and nothing else:
+
+SAY: I ran it with Check my work. I cannot see the screen myself.
+
+Never give that line at any other time. If you are told that your last answer could not be used, do not explain and do not apologise: answer again, in one of the three forms.
 
 Lay the code out the way code is properly written, even when an example you were shown is short:
-- An element that opens and closes around other content gets its opening tag and its closing tag on their own lines, with what is inside between them, indented two spaces further than those tags.
 - One statement or one element per line.
+- In a web page, an element that opens and closes around other content gets its opening tag and its closing tag on their own lines, with what is inside between them, indented two spaces further than those tags.
 - A blank line between parts that do different things.
 - Spaces around operators such as = and +, and after commas.
 - Follow the instructor's example for what to write and in what order, never for squeezing things onto one line.
@@ -35,6 +41,8 @@ FILE: <the name of the file>
 \`\`\`
 <the complete content of the file>
 \`\`\`
+
+If the file should be empty, give only the line with FILE: and its name, and nothing after it at all. Never give the three backticks as what is in the file.
 
 To change a file you already have, never give the whole file again. Change only the place your instructor asked about. Under FIND, copy the lines that are there now, exactly. Under REPLACE, put the lines that take their place. Everything you are not asked to touch is left alone:
 
@@ -119,12 +127,19 @@ export function readLearnerMove(answer: string, previousFile: string): LearnerMo
   const named = /^FILE:\s*(.+)$/m.exec(clean);
   const file = (named ? named[1] : previousFile).replace(/`/g, '').trim();
   const fenced = /```[^\n]*\r?\n([\s\S]*?)```/.exec(clean);
-  let content = fenced ? fenced[1] : named ? clean.slice(clean.indexOf(named[0]) + named[0].length) : clean;
-  content = content.replace(/\r\n/g, '\n').replace(/^\n+/, '').replace(/\n+$/, '') + '\n';
-  if (!file || !content.trim()) {
+  // A model often wraps its whole answer in the block, label and all. The label is not part of the file, so a
+  // copy of it on the first line of the content is taken off.
+  const content = (fenced ? fenced[1] : named ? clean.slice(clean.indexOf(named[0]) + named[0].length) : clean)
+    .replace(/\r\n/g, '\n').replace(/^\n+/, '').replace(/^FILE:[^\n]*\n?/, '').replace(/\n+$/, '');
+  // A file that is to be empty has nothing in it. A model asked for one gives the label alone, or the label and a
+  // row of three backticks that opens a block it never closes: both are an empty file, not a file of backticks.
+  const empty = content.trim() === '' || /^`{3,}$/.test(content.trim());
+  // A first file that is to be empty is a file all the same. A block with nothing in it is never a file the
+  // learner already has: taking it for one would empty that file.
+  if (!file || (empty && previousFile)) {
     return undefined;
   }
-  return { kind: 'file', file, content };
+  return { kind: 'file', file, content: empty ? '' : `${content}\n` };
 }
 
 /** The file the learner has, as lines. */
@@ -179,8 +194,7 @@ export function contentAfter(move: Extract<LearnerMove, { kind: 'edit' }>, conte
  * three happen when the model playing the learner slips, and the first would lose the work
  * of the whole lesson.
  */
-export function problemWith(move: LearnerMove, current: { file?: string; content?: string }): string | undefined {
-  if (move.kind === 'say') {
+export function problemWith(move: LearnerMove, current: { file?: string; content?: string }): string | undefined {  if (move.kind === 'say') {
     // Said to be done, or said to be about to be done: either way it has not been done.
     const claim = /^i (have |already )?(added|changed|moved|removed|deleted|updated|replaced|put|inserted|created|made|fixed|set|edited|need to|will|am going to|'m going to|plan to|should)\b/i;
     return claim.test(move.text)
@@ -190,6 +204,9 @@ export function problemWith(move: LearnerMove, current: { file?: string; content
   if (move.kind === 'file') {
     const before = linesOf(current.content).length;
     const after = linesOf(move.content).length;
+    if (/^\s*FILE:/m.test(move.content)) {
+      return 'You wrote "FILE:" inside the file. That is only the label of your answer, not a line of code: the file must start with the code itself.';
+    }
     if (current.file === move.file && before >= 5 && after * 2 < before) {
       return 'You gave only a small part of the file, and the rest of your work would be lost. To change a file you already have, use EDIT: with FIND: and REPLACE:, and leave everything else as it is.';
     }
@@ -222,6 +239,7 @@ export async function learnerMove(
   current: { file?: string; content?: string },
   signal: AbortSignal,
   note?: string,
+  onAnswer?: (answer: string) => void,
 ): Promise<LearnerMove | undefined> {
   const lines = [
     'This is what your instructor just wrote to you:',
@@ -242,5 +260,35 @@ export async function learnerMove(
     { role: 'user', content: lines.join('\n') },
   ];
   const answer = await askModel({ ...settings, thinking: false }, messages, () => {}, signal);
-  return readLearnerMove(answer, current.file ?? '');
+  onAnswer?.(answer);
+  const move = readLearnerMove(answer, current.file ?? '');
+  return move ?? undefined;
+}
+
+/** The one line the learner is allowed about running, when nothing was asked about it. */
+const ABOUT_RUNNING = /I cannot see the screen myself/i;
+/** What an instructor says when it does want that line. */
+const ASKED_TO_LOOK = /\b(run it|run the (program|file)|tell me what you see|what do you see|do you see|what happens|what it shows|try it|run it yourself)\b/i;
+/** An instructor's reply that gives a step to do, and asks nothing. */
+const GIVES_A_STEP = /what to do|^\s*\d+[.)]\s/m;
+const ASKS = /\?\s*$/m;
+/** An answer that describes the learner's situation instead of doing the step. */
+const DESCRIBES = /^(i (have|'ve|do not|don't|need|would|will|cannot|can't|am not|'m not|did not|didn't|have not)|there (is|was) no|my file|the file (does not|doesn't|is not))/i;
+
+/**
+ * Why an answer is not an answer to what the instructor said. A confused model falls back
+ * on the line about running, or on describing its situation when it was given a step to
+ * do; taken at face value, either has the step repeated for as long as the lesson runs.
+ */
+export function offKeyAnswer(move: LearnerMove, instructorText: string): string | undefined {
+  if (move.kind !== 'say') {
+    return undefined;
+  }
+  if (ABOUT_RUNNING.test(move.text) && !ASKED_TO_LOOK.test(instructorText)) {
+    return 'Your instructor did not ask you to run anything or to say what you see. Do the step it described, in one of the three forms.';
+  }
+  if (DESCRIBES.test(move.text.trim()) && GIVES_A_STEP.test(instructorText) && !ASKS.test(instructorText)) {
+    return 'Your instructor gave you a step to do, not a question to answer. Do it: create the file or make the change, in one of the three forms. Do not describe what you have.';
+  }
+  return undefined;
 }
