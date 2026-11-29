@@ -54,7 +54,9 @@ jobs:
         with:
           name: brain-vsix
       - name: Publish the release
+        # The job has no copy of the repository, so the repository is named to gh.
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: gh release create "$TAG" brain-*.vsix --title "$TAG" --generate-notes
