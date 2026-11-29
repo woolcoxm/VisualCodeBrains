@@ -137,6 +137,31 @@ pre.code-block code { background: none; padding: 0; font-size: inherit; }
 .bubble h4:first-child { margin-top: 0; }
 .thinking { color: var(--vscode-descriptionForeground, #9d9d9d); font-style: italic; }
 
+/* A run of the program Brain made to look at it. */
+.msg.run {
+  border-left: 3px solid var(--vscode-charts-blue, #4fa6ff);
+  background: #252526;
+  border-radius: 4px;
+  padding: 6px 10px 7px;
+}
+.run-head { font-size: 11px; color: var(--vscode-descriptionForeground, #9d9d9d); display: flex; gap: 6px; }
+.run-head b { color: var(--vscode-charts-blue, #6fb6ff); font-weight: 600; }
+.run-step { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-top: 4px; }
+.run-step code { background: none; padding: 0; color: var(--vscode-charts-blue, #6fb6ff); }
+.run-step .how { font-size: 11px; color: var(--vscode-descriptionForeground, #9d9d9d); }
+.run-output {
+  margin: 6px 0 0;
+  padding: 5px 8px;
+  background: #1e1e1e;
+  border-radius: 3px;
+  font: 12px/1.45 var(--vscode-editor-font-family, Consolas, monospace);
+  color: var(--vscode-editor-foreground, #d4d4d4);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 180px;
+  overflow: hidden;
+}
+
 /* The model's private thinking: live while it goes on, with only its latest lines in view; folded away afterwards. */
 .thought { font-size: 11px; color: var(--vscode-descriptionForeground, #9d9d9d); }
 .thought summary { cursor: pointer; font-style: italic; }

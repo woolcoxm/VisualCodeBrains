@@ -5,6 +5,45 @@ and version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
+The instructor can run the program.
+
+### Added
+
+- **Check my work** builds and runs the program first, when the instructor has said how, in
+  a terminal of Brain's own that the learner can watch. Nothing of the learner's is changed.
+- A program that prints or draws in the terminal is read from its first character, and the
+  screen is rebuilt as the program left it: a game that moves the cursor comes out as the
+  board the learner sees, colors included. It is given to the instructor as text, and as a
+  picture. A program that keeps running is stopped after a few seconds, and what it printed
+  while being stopped is kept off the screen.
+- A program that opens a window is started, its window is photographed, and it is closed.
+  Only that window is photographed. Windows only, for now.
+- The instructor says how to build and run the work in the block that carries the hints.
+  Every command is checked before it runs, and one that looks as if it could delete files
+  or change how the computer works is refused, and said.
+- The instructor is told what is on the computer: which compilers and runtimes are
+  installed (Microsoft's compiler, g++, Python, Node, Cargo, Go, Java, .NET), where to find
+  the one that is not on the PATH and how to write a command for it, and which terminal the
+  learner uses. So its commands work on that machine.
+- The setting `brain.runOnCheck`, to switch running off.
+- Every language is treated the same. Any file that is text is shown to the instructor,
+  whatever its ending; only programs, libraries, pictures and the like are left out. What a
+  build leaves behind (`CMakeFiles`, `target`, `obj`, caches) is skipped wherever the build
+  was put. The rules no longer assume a web page, and more languages are colored in the
+  Show me window: Rust, C++, Go, Zig, Swift, Kotlin and others.
+- The check inside a real VS Code window builds a C++ program with Microsoft's compiler,
+  runs a Python program that draws on the terminal, and photographs and closes a window.
+
+### Fixed
+
+- When the instructor said which line a hint is about, the line was thrown away, and the
+  hint was lost with "Brain could not find the line this is about".
+- What the learner ran in their own terminal was read only after the command ended, so the
+  output of a long-running program never arrived. It is now read from the first character.
+- Commands Brain runs itself no longer set off a second look at the work.
+
 ## [0.3.0] - 2026-11-29
 
 The instructor can see.
@@ -85,6 +124,7 @@ numbered 0.1.x, which started as a skeleton that showed five hand-written hints.
 - A build that runs on every push, and a GitHub release with the installable package in it
   whenever a version is tagged.
 
-[Unreleased]: https://github.com/woolcoxm/VisualCodeBrains/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/woolcoxm/VisualCodeBrains/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/woolcoxm/VisualCodeBrains/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/woolcoxm/VisualCodeBrains/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/woolcoxm/VisualCodeBrains/releases/tag/v0.2.0

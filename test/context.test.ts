@@ -3,21 +3,33 @@ import { test } from 'node:test';
 import { chooseFiles, diffLines, isShareable, MAX_FILE_LINES, renderChanges, renderSnapshot, renderTerminal } from '../src/instructor/context';
 import type { CandidateFile } from '../src/instructor/context';
 import { textOf } from '../src/instructor/model';
-import { INSTRUCTOR_PROMPT, learnerContent, learnerMessage } from '../src/instructor/prompt';
+import { INSTRUCTOR_PROMPT, learnerContent, learnerMessage, renderRun, renderTools } from '../src/instructor/prompt';
+import { Screen } from '../src/instructor/screen';
 
 const file = (path: string, text = 'line\n', flags: Partial<CandidateFile> = {}): CandidateFile =>
   ({ path, text, open: false, changed: false, ...flags });
 
-test('what the model may be shown: code yes, secrets and installed packages no', () => {
-  for (const path of ['sample/todo.js', 'src/app.py', 'README.md', 'package.json', 'Dockerfile', '.gitignore', '.env.example']) {
+test('what the model may be shown: code in any language yes; secrets, installed packages, what tools make and everything that is not text, no', () => {
+  // Whatever the language, its files are shown, with whatever ending they have.
+  for (const path of ['sample/todo.js', 'src/app.py', 'README.md', 'package.json', 'Dockerfile', '.gitignore', '.env.example',
+    'main.rs', 'src/lib.rs', 'Cargo.toml', 'snake.cpp', 'snake.hpp', 'main.cc', 'main.zig', 'Main.java', 'Program.cs', 'main.go',
+    'tool.swift', 'app.kt', 'main.fs', 'main.ex', 'main.clj', 'main.hs', 'main.ml', 'main.jl', 'main.v', 'main.dart', 'main.php',
+    'main.rb', 'main.lua', 'main.sql', 'main.proto', 'shader.glsl', 'main.nim', 'main.scala', 'index.html', 'style.css', 'logo.svg',
+    'script.ps1', 'run.sh', 'Makefile', 'CMakeLists.txt', 'build.gradle', 'notes.textfile']) {
     assert.equal(isShareable(path), true, path);
   }
-  for (const path of ['.env', '.env.local', 'secrets.json', 'credentials.json', 'server.key', 'id_rsa', '.npmrc', 'package-lock.json', 'app.min.js', 'app.js.map']) {
+  for (const path of ['.env', '.env.local', 'secrets.json', 'credentials.json', 'server.key', 'id_rsa', '.npmrc', 'package-lock.json',
+    'app.min.js', 'app.js.map', 'pnpm-lock.yaml', 'Cargo.lock',
+    'snake.exe', 'snake.obj', 'snake.o', 'snake.class', 'a.dll', 'logo.png', 'song.mp3', 'archive.zip', 'font.ttf', 'data.db', 'app.pyc']) {
     assert.equal(isShareable(path), false, path);
   }
   assert.equal(isShareable('node_modules/express/index.js'), false);
   assert.equal(isShareable('src\\node_modules\\x.js'), false, 'paths written the Windows way count too');
-  assert.equal(isShareable('logo.png'), false, 'not text');
+  // What a build leaves, wherever the learner put the build.
+  for (const folder of ['target/debug', 'build/CMakeFiles', 'CMakeFiles', 'snake.dir/Release', '.vs', 'obj/Debug', '.zig-cache', 'zig-out', '.gradle', '.cache', '__pycache__']) {
+    assert.equal(isShareable(`${folder}/thing.txt`), false, folder);
+  }
+  assert.equal(isShareable('bin/run.sh'), true, 'a folder named bin can hold scripts the learner wrote');
 });
 
 test('the open file comes first, then what changed, then the rest', () => {
@@ -153,25 +165,70 @@ test('the instructor is told to look at a picture before it answers, and to trus
   assert.match(INSTRUCTOR_PROMPT, /do not praise it/);
 });
 
+test('the instructor is told to say how to run the work, to use what is on the computer, and nothing about it depends on one language', () => {
+  assert.match(INSTRUCTOR_PROMPT, /## Tools on this computer[\s\S]*use only what is in the list/);
+  assert.match(INSTRUCTOR_PROMPT, /## Running their program[\s\S]*"run": \{"commands": \[/);
+  assert.match(INSTRUCTOR_PROMPT, /never install, download, or change anything else/);
+  assert.match(INSTRUCTOR_PROMPT, /ended with any code other than 0 failed/);
+  assert.match(INSTRUCTOR_PROMPT, /Whatever the language, the same rules hold/);
+  assert.equal(renderTools(['- Python (3.12). Run with: python file.py']), '<tools on this computer>\n- Python (3.12). Run with: python file.py\n</tools on this computer>');
+  assert.equal(renderTools([]), '<tools on this computer>\n(Brain could not find out what is installed.)\n</tools on this computer>');
+  // The one place a language was assumed is gone: no tag, no page, as the only thing a learner might be making.
+  assert.doesNotMatch(INSTRUCTOR_PROMPT, /an HTML tag|<files>, not from what you assume\. Before advising, read it\. If/);
+  assert.match(INSTRUCTOR_PROMPT, /A picture of their program is taken a few seconds after it starts/);
+});
+
 test('a picture is named in the words it goes with, and goes after them', () => {
   const base = { text: 'Look.', snapshot: { files: [], omitted: [], terminal: [], changes: [] }, onScreen: [] };
-  const page = { mime: 'image/png' as const, base64: 'cGFnZQ==', name: 'site/index.html' };
+  const page = { mime: 'image/png' as const, base64: 'cGFnZQ==', name: 'site/index.html', of: 'page' as const };
   const sent = { mime: 'image/jpeg' as const, base64: 'cw==' };
   // With no picture, the message is words alone, as it always was.
   assert.equal(typeof learnerContent(base), 'string');
   assert.doesNotMatch(textOf(learnerContent(base)), /picture/);
 
-  assert.deepEqual(learnerContent({ ...base, page }), [
-    { type: 'text', text: learnerMessage({ ...base, page }) },
+  assert.deepEqual(learnerContent({ ...base, pictures: [page] }), [
+    { type: 'text', text: learnerMessage({ ...base, pictures: [page] }) },
     { type: 'image_url', image_url: { url: 'data:image/png;base64,cGFnZQ==' } },
   ]);
-  const text = textOf(learnerContent({ ...base, page }));
+  const text = textOf(learnerContent({ ...base, pictures: [page] }));
   assert.match(text, /<hints_on_screen>[\s\S]*<picture of their page>\nThe attached picture is the learner's page, site\/index\.html, as a browser shows it the moment it opens\.\n<\/picture of their page>\n\n<files>/);
 
-  assert.deepEqual(learnerContent({ ...base, page, sent }), [
-    { type: 'text', text: learnerMessage({ ...base, page, sent }) },
+  assert.deepEqual(learnerContent({ ...base, pictures: [page], sent }), [
+    { type: 'text', text: learnerMessage({ ...base, pictures: [page], sent }) },
     { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,cw==' } },
     { type: 'image_url', image_url: { url: 'data:image/png;base64,cGFnZQ==' } },
   ]);
   assert.match(learnerMessage({ ...base, sent }), /<picture from the learner>\nThe attached picture came with the learner's words\.[\s\S]*<\/picture from the learner>/);
+
+  // A picture of the program is told apart from one of the page.
+  const program = { ...page, of: 'window' as const, name: 'the window your program opened' };
+  assert.match(learnerMessage({ ...base, pictures: [program] }), /<picture of their program>\nThe attached picture is the window the learner's program opened, a few seconds after it started\.\n<\/picture of their program>/);
+});
+
+test('what happened when the program was run is told plainly: each command, how it ended, what it printed, and the screen', () => {
+  const base = { text: 'Check.', snapshot: { files: [], omitted: [], terminal: [], changes: [] }, onScreen: [] };
+  const clean = learnerMessage(base);
+  assert.doesNotMatch(clean, /<run>/, 'nothing is said about running when nothing was run');
+  const built = learnerMessage({ ...base, run: { steps: [{ command: 'cl /EHsc snake.cpp', exitCode: 0, output: 'snake.cpp' }] } });
+  assert.match(built, /<terminal>|<hints_on_screen>[\s\S]*?<run>\nBrain ran the program for the learner, in the folder of the project, and changed none of their files\.\n\$ cl \/EHsc snake\.cpp\nsnake\.cpp\n\(ended with code 0\)\n<\/run>\n\n<files>/);
+
+  const played = learnerMessage({
+    ...base,
+    run: {
+      steps: [{ command: 'snake.exe', stopped: true, output: 'Score: 3' }],
+      // As a program prints it on Windows: a new line comes with a carriage return, or the next row would start where the last ended.
+      screen: Screen.of('\u001b[2J\u001b[H+--+\r\n|::|\r\n+--+'),
+      problem: undefined,
+    },
+  });
+  assert.match(played, /\$ snake\.exe\nScore: 3\n\(stopped on purpose after it had run for a while, as a program that keeps running is\)\n/);
+  assert.match(played, /The terminal as the program left it, with its blank edges cut off:\n```\n\+--\+\n\|::\|\n\+--\+\n```\n<\/run>/);
+
+  const failed = learnerMessage({ ...base, run: { steps: [{ command: 'cargo build', exitCode: 101, output: 'error: expected `;`' }], problem: 'the build failed.' } });
+  assert.match(failed, /\(ended with code 101\)\nIt stopped early: the build failed\.\n<\/run>/);
+
+  // A long output keeps its beginning and its end, and says how much was left out.
+  const long = renderRun({ steps: [{ command: 'x', exitCode: 0, output: 'a'.repeat(4000) + 'THE END' }] });
+  assert.match(long, /characters left out\)\na{10}/);
+  assert.ok(long.endsWith(`${'a'.repeat(10)}THE END\n(ended with code 0)\n</run>`));
 });

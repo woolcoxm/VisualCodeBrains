@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ChatPort, ChatStatus, Thinking, TurnResult } from '../src/contract/chat';
+import type { ChatPort, ChatStatus, RunCard, Thinking, TurnResult } from '../src/contract/chat';
 import { resolveLesson } from '../src/contract/resolve';
 import type { HintSpec } from '../src/contract/types';
 import type { Snapshot } from '../src/instructor/context';
 import { ModelError, textOf, type ChatMessage, type ContentPart, type Picture } from '../src/instructor/model';
 import { INSTRUCTOR_PROMPT } from '../src/instructor/prompt';
 import { sentPicture, Teacher, type AskModel, type TeacherPorts } from '../src/instructor/teacher';
+import type { RunSpec } from '../src/instructor/protocol';
+import type { RunResult } from '../src/instructor/runner';
+import { Screen } from '../src/instructor/screen';
 import type { ShownPicture } from '../src/instructor/vision';
 
 const CODE = ['const fs = require("fs");', '', 'function saveTodos(todos) {', '  const text = JSON.stringify(todos);', '}', '', 'saveTodos(todos);'];
@@ -27,6 +30,8 @@ class FakeChat implements ChatPort {
   notes: string[] = [];
   learners: { text: string; action: boolean; picture?: string }[] = [];
   ends: TurnResult[] = [];
+  /** Each run of the program as it was shown in the conversation. */
+  runs: RunCard[] = [];
   /** The model's private thinking as it was shown, each time more of it had come. */
   thinks: { id: string; thought: Thinking }[] = [];
   statuses: ChatStatus[] = [];
@@ -46,15 +51,19 @@ class FakeChat implements ChatPort {
   stream(_id: string, markdown: string): void { this.streams.push(markdown); }
   end(_id: string, result: TurnResult): void { this.ends.push(result); }
   status(state: ChatStatus, text?: string): void { this.statuses.push(state); this.statusTexts.push(text ?? ''); }
+  ran(run: RunCard): void { this.runs.push(run); }
 }
 
-function harness(ask: AskModel, look?: TeacherPorts['look']) {
+/** A stand-in for what happens when the program is run, and for what is installed: both only remember and answer. */
+function harness(ask: AskModel, look?: TeacherPorts['look'], run?: TeacherPorts['run'], tools?: TeacherPorts['tools']) {
   const chat = new FakeChat();
   const pinned: HintSpec[][] = [];
   const teacher = new Teacher({
     ask,
     snapshot: async () => SNAPSHOT,
     look,
+    run,
+    tools,
     onScreen: () => [],
     pin: async (hints) => {
       pinned.push(hints);
@@ -90,7 +99,8 @@ test('a goal becomes the first request, and the reply\'s hints are pinned and sh
   assert.equal(requests.length, 1);
   const [system, sent] = requests[0];
   assert.equal(system.role, 'system');
-  assert.equal(system.content, INSTRUCTOR_PROMPT);
+  assert.ok(String(system.content).startsWith(INSTRUCTOR_PROMPT), 'the rules come first');
+  assert.match(String(system.content), /\n\n<tools on this computer>\n\(Brain could not find out what is installed\.\)\n<\/tools on this computer>$/, 'with what is on the computer after them');
   assert.equal(sent.role, 'user');
   const shown = textOf(sent.content);
   assert.match(shown, /<learner>\nThis is what I want to build: A to-do list that saves to a file\./);
@@ -288,7 +298,7 @@ test('before any lesson, "Next step" and "Bigger hint" say what to do first inst
 });
 
 /** A picture of the learner's page, as taking one gives it. */
-const PAGE: ShownPicture = { mime: 'image/png', base64: 'cGFnZQ==', name: 'index.html' };
+const PAGE: ShownPicture = { mime: 'image/png', base64: 'cGFnZQ==', name: 'index.html', of: 'page' };
 /** A picture the learner pasted in. */
 const SENT: Picture = { mime: 'image/jpeg', base64: 'c2VudA==' };
 const pagePart = { type: 'image_url', image_url: { url: 'data:image/png;base64,cGFnZQ==' } } as ContentPart;
@@ -309,14 +319,14 @@ test('the learner\'s page is shown to the model with its words, and not again un
   const { teacher, chat } = harness(async (messages) => {
     requests.push(messages);
     return reply('The page is red.', []);
-  }, async () => (looks++ === 0 ? PAGE : undefined));
+  }, async () => (looks++ === 0 ? [PAGE] : []));
 
   await teacher.start(GOAL);
   assert.equal(looks, 1, 'the page was looked at');
   const first = parts(requests[0].at(-1)?.content);
   assert.match(first.words, /<picture of their page>\nThe attached picture is the learner's page, index\.html, as a browser shows it the moment it opens\.\n<\/picture of their page>\n\n<files>/);
   assert.deepEqual(first.pictures, [pagePart]);
-  assert.deepEqual(chat.statusTexts, ['', 'Looking at your page', '', 'Watching for your edits'], 'the learner is told what is happening');
+  assert.deepEqual(chat.statusTexts, ['', 'Looking at your work', '', 'Watching for your edits'], 'the learner is told what is happening');
   assert.equal(chat.ends[0].state, 'done');
 
   await teacher.nextStep();
@@ -349,7 +359,7 @@ test('a picture the learner sends goes with their words, and is shown in the con
   const withPage = harness(async (messages) => {
     requests.push(messages);
     return reply('ok', []);
-  }, async () => (looks++ === 0 ? PAGE : undefined));
+  }, async () => (looks++ === 0 ? [PAGE] : []));
   await withPage.teacher.say('A page like this one', SENT);
   const both = parts(requests.at(-1)?.at(-1)?.content);
   assert.match(both.words, /<picture from the learner>/);
@@ -372,7 +382,7 @@ test('a model that cannot see is asked again without the picture, told about onc
       );
     }
     return reply('From the code, then.', []);
-  }, async () => (looks++ === 0 ? PAGE : undefined));
+  }, async () => (looks++ === 0 ? [PAGE] : []));
 
   await teacher.start(GOAL);
   assert.equal(requests.length, 2, 'asked again at once');
@@ -398,7 +408,7 @@ test('a refusal that is not about the picture is not tried again', async () => {
     const { teacher, chat } = harness(async () => {
       calls += 1;
       throw new ModelError(`The model service refused the request (${status}). ${message}`, status);
-    }, async () => (looks++ === 0 ? PAGE : undefined));
+    }, async () => (looks++ === 0 ? [PAGE] : []));
     await teacher.start(GOAL);
     assert.equal(calls, 1, `${status} ${message}: asked once`);
     assert.deepEqual(chat.ends.map((end) => end.state), ['failed']);
@@ -415,7 +425,7 @@ test('stopping while the page is being photographed stops the turn', async () =>
   const running = teacher.start(GOAL);
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(teacher.thinking, true);
-  assert.deepEqual(chat.statusTexts, ['', 'Looking at your page']);
+  assert.deepEqual(chat.statusTexts, ['', 'Looking at your work']);
 
   teacher.interrupt();
   await running;
@@ -461,4 +471,88 @@ test('a reply with no thinking behind it is shown thinking only as a waiting sig
   await teacher.start(GOAL);
   assert.deepEqual(chat.thinks, []);
   assert.equal(chat.ends[0]?.thought, undefined);
+});
+
+/** How the instructor says to run the work, as its block carries it. */
+const RUN: RunSpec = { commands: ['cl /EHsc snake.cpp', 'snake.exe'], shows: 'terminal', seconds: 3 };
+const withRun = (text: string): string => `${text}\n\n\`\`\`brain\n${JSON.stringify({ hints: [], run: RUN })}\n\`\`\``;
+/** What came of running it, as the runner reports it. */
+const RAN: RunResult = { steps: [{ command: 'snake.exe', stopped: true, output: 'Score: 1' }], screen: Screen.of('\u001b[H+--+\r\n|::|\r\n+--+') };
+
+test('once the instructor has said how to run the work, a check runs it first, shows that, and tells the instructor what happened', async () => {
+  const requests: ChatMessage[][] = [];
+  const ranWith: RunSpec[] = [];
+  const { teacher, chat } = harness(async (messages) => {
+    requests.push(messages);
+    return withRun('Build it, then choose Check my work.');
+  }, undefined, async (spec) => {
+    ranWith.push(spec);
+    return RAN;
+  });
+
+  // Until the instructor has said how, there is nothing to run: the first look runs nothing.
+  await teacher.check();
+  assert.equal(ranWith.length, 0);
+  assert.doesNotMatch(textOf(requests[0].at(-1)?.content ?? ''), /<run>/);
+  assert.deepEqual(teacher.howToRun, RUN);
+
+  await teacher.check();
+  assert.deepEqual(ranWith, [RUN], 'the way the instructor last said');
+  assert.deepEqual(chat.runs, [{ steps: [{ command: 'snake.exe', stopped: true }], output: 'Score: 1' }], 'the learner sees what was run');
+  assert.deepEqual(chat.statusTexts.slice(-3), ['', 'Running your program', 'Watching for your edits'], 'the learner is told what is happening at each moment');
+  const words = textOf(requests[1].at(-1)?.content ?? '');
+  assert.match(words, /<run>\n[\s\S]*\$ snake\.exe\nScore: 1\n\(stopped on purpose[\s\S]*\+--\+\n\|::\|\n\+--\+\n```\n<\/run>/, 'and the instructor is told what came of it');
+
+  // Asking for the next step, or saying something, does not run anything.
+  await teacher.nextStep();
+  await teacher.say('why?');
+  assert.equal(ranWith.length, 1);
+});
+
+test('nothing is run when the learner switched that off, when the run could not be made, or when a saved one would do harm', async () => {
+  const requests: ChatMessage[][] = [];
+  const off = harness(async (messages) => {
+    requests.push(messages);
+    return withRun('Step.');
+  }, undefined, async () => undefined);
+  await off.teacher.start(GOAL);
+  await off.teacher.check();
+  assert.equal(textOf(requests[1].at(-1)?.content ?? '').includes('<run>\nBrain ran'), false, 'nothing about a run reaches the model');
+  assert.deepEqual(off.chat.runs, []);
+  assert.deepEqual(off.teacher.howToRun, RUN, 'the way to run is still known, for when it is switched back on');
+
+  const broken = harness(async () => withRun('Step.'), undefined, async () => ({ steps: [], problem: 'Your program could not be run: no terminal.' }));
+  await broken.teacher.start(GOAL);
+  await broken.teacher.check();
+  assert.equal(broken.chat.runs[0]?.problem, 'Your program could not be run: no terminal.', 'what went wrong is shown');
+
+  // A saved lesson brings its way of running back only if every command of it can still be run.
+  const saved = new Teacher({
+    ask: async () => withRun('Step.'),
+    snapshot: async () => SNAPSHOT,
+    onScreen: () => [],
+    pin: async (hints) => resolveLesson({ title: 'Lesson', hints }, () => CODE),
+    chat: new FakeChat(),
+  });
+  saved.restore({ goal: GOAL, history: [], turns: 1, hintsSoFar: 0, run: { commands: ['cargo run && del *'], shows: 'terminal', seconds: 3 } });
+  assert.equal(saved.howToRun, undefined);
+  saved.restore({ goal: GOAL, history: [], turns: 1, hintsSoFar: 0, run: { commands: ['cargo run'], shows: 'window' } as RunSpec });
+  assert.deepEqual(saved.howToRun, { commands: ['cargo run'], shows: 'window', seconds: 3 });
+});
+
+test('what is on the computer is found out once, and given to the instructor with its rules', async () => {
+  const requests: ChatMessage[][] = [];
+  let asked = 0;
+  const { teacher } = harness(async (messages) => {
+    requests.push(messages);
+    return reply('Step.', []);
+  }, undefined, undefined, async () => {
+    asked += 1;
+    return ['- C++: Microsoft\'s compiler, cl, version 19.44.', '- Python (3.14.2).'];
+  });
+  await teacher.start(GOAL);
+  await teacher.nextStep();
+  assert.equal(asked, 1);
+  assert.match(textOf(requests[1][0].content), /\n\n<tools on this computer>\n- C\+\+: Microsoft's compiler, cl, version 19\.44\.\n- Python \(3\.14\.2\)\.\n<\/tools on this computer>$/);
+  assert.ok(textOf(requests[0][0].content).startsWith('You are Brain'), 'the rules come first');
 });

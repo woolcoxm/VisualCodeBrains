@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import type { ChatItem, ChatPort, ChatStatus, Thinking, TurnResult } from '../../contract/chat';
+import type { ChatItem, ChatPort, ChatStatus, RunCard, Thinking, TurnResult } from '../../contract/chat';
 import { CHAT_CSS } from './chatCss';
 import { renderChatItem, renderChatPage } from './chatHtml';
 
@@ -123,6 +123,10 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
 
   learner(text: string, action = false, picture?: string): void {
     this.push({ id: this.id(), kind: 'learner', text, action, ...(picture ? { picture } : {}) });
+  }
+
+  ran(run: RunCard): void {
+    this.push({ id: this.id(), kind: 'run', ...run });
   }
 
   begin(): string {

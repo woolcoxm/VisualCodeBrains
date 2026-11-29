@@ -4,9 +4,10 @@ import { resolveLesson } from '../src/contract/resolve';
 import { chooseFiles, isShareable } from '../src/instructor/context';
 import type { CandidateFile } from '../src/instructor/context';
 import { askModel } from '../src/instructor/model';
-import { INSTRUCTOR_PROMPT, learnerContent } from '../src/instructor/prompt';
+import { INSTRUCTOR_PROMPT, learnerContent, renderTools } from '../src/instructor/prompt';
 import { parseReply } from '../src/instructor/protocol';
 import { FIRST_LOOK } from '../src/instructor/teacher';
+import { describeTools } from '../src/instructor/toolchain';
 import { capture, choosePage, findBrowser, serve } from '../src/instructor/vision';
 import type { ShownPicture } from '../src/instructor/vision';
 
@@ -49,12 +50,13 @@ console.log(checking
 console.log(`Showing it ${snapshot.files.length} files (${shown} characters).\n`);
 
 const started = Date.now();
-pictureOfThePage()
-  .then((page) => {
+const shell = process.platform === 'win32' ? 'PowerShell' : process.platform === 'darwin' ? 'zsh' : 'bash';
+Promise.all([pictureOfThePage(), describeTools(shell)])
+  .then(([page, tools]) => {
     const text = checking ? FIRST_LOOK : `This is what I want to build: ${goal}. Tell me roughly how many steps it will take, then give me the first one.`;
     return askModel(settings, [
-      { role: 'system', content: INSTRUCTOR_PROMPT },
-      { role: 'user', content: learnerContent({ text, snapshot, onScreen: [], page }) },
+      { role: 'system', content: `${INSTRUCTOR_PROMPT}\n\n${renderTools(tools)}` },
+      { role: 'user', content: learnerContent({ text, snapshot, onScreen: [], pictures: page ? [page] : [] }) },
     ], (piece) => process.stdout.write(piece), new AbortController().signal);
   })
   .then((reply) => {
@@ -104,7 +106,7 @@ async function pictureOfThePage(): Promise<ShownPicture | undefined> {
   try {
     const picture = await capture(`${served.url}/${page}`, browser, new AbortController().signal);
     console.log(`(A picture of ${page} as it opens, taken with ${path.basename(browser)}, goes with the request.)\n`);
-    return { ...picture, name: page };
+    return { ...picture, name: page, of: 'page' as const };
   } catch (error) {
     console.log(`(No picture of ${page}: ${error instanceof Error ? error.message : String(error)})\n`);
     return undefined;

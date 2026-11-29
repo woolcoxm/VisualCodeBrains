@@ -36,12 +36,24 @@ export interface TurnResult {
   thought?: Thinking;
 }
 
+/** A run of the program that Brain made, to look at it. Shown in the conversation as it happened. */
+export interface RunCard {
+  /** Each command as it ran, and how it ended. */
+  steps: { command: string; exitCode?: number; stopped?: boolean }[];
+  /** The last of what was printed, so that the learner sees what Brain saw. */
+  output: string;
+  /** Why it stopped early, when it did. */
+  problem?: string;
+}
+
 export type ChatItem =
   | { id: string; kind: 'note'; text: string }
   /** Something the learner typed, or a button they pressed. `picture` is a picture they sent with it, as its own data address. */
   | { id: string; kind: 'learner'; text: string; action: boolean; picture?: string }
   /** A reply from the instructor. `streaming` while it is still arriving; `thought` is the model's private thinking so far, while it sends any. */
-  | { id: string; kind: 'teacher'; text: string; hints: HintCard[]; state: ReplyState | 'streaming'; error?: string; thought?: Thinking };
+  | { id: string; kind: 'teacher'; text: string; hints: HintCard[]; state: ReplyState | 'streaming'; error?: string; thought?: Thinking }
+  /** A run of the program Brain made before looking at it. */
+  | ({ id: string; kind: 'run' } & RunCard);
 
 /** What the instructor needs from the conversation window. */
 export interface ChatPort {
@@ -54,6 +66,8 @@ export interface ChatPort {
   note(text: string): void;
   /** What the learner said, with a picture they sent with it, if they did. */
   learner(text: string, action?: boolean, picture?: string): void;
+  /** A run of the program Brain made, to look at it. */
+  ran(run: RunCard): void;
   /** Starts a reply and returns its id. */
   begin(): string;
   /** Shows the model's private thinking while the reply is still being thought. */

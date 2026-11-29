@@ -42,6 +42,18 @@ test('files pick their rules by extension, and unknown ones are left plain', () 
   assert.deepEqual(tokenize('# not a comment here', 'plain', freshState()), [{ text: '# not a comment here', cls: null }]);
 });
 
+test('code in other languages is colored too, whatever the case of the file name', () => {
+  for (const file of ['src/main.rs', 'snake.CPP', 'main.zig', 'game.cc', 'Main.Java', 'main.go', 'Program.cs', 'tool.swift', 'main.kt', 'main.mm']) {
+    assert.equal(langFor(file), 'clike', file);
+  }
+  const colored = (line: string): string[] => tokenize(line, 'clike', freshState()).filter((token) => token.cls).map((token) => `${token.text}:${token.cls}`);
+  assert.deepEqual(colored('fn step(&mut self) -> i32 { let n: i32 = 0xFF_u8; }'),
+    ['fn:kw', 'step:fn', 'mut:kw', 'self:kw', 'i32:var', 'let:kw', 'n:var', 'i32:var', '0xFF_u8:num']);
+  assert.deepEqual(colored('int main() { return 0x1F + 1_000ull; }'), ['int:kw', 'main:fn', 'return:kw', '0x1F:num', '1_000ull:num']);
+  assert.deepEqual(colored('pub struct Player { name: String }'), ['pub:kw', 'struct:kw', 'Player:type', 'name:var', 'String:type']);
+  assert.deepEqual(colored('for (let i = 0; i < 10; i++) x = 3.5e-3f;'), ['for:kw', 'let:kw', 'i:var', '0:num', 'i:var', '10:num', 'i:var', 'x:var', '3.5e-3f:num']);
+});
+
 test('HTML: tags, attributes and values are told apart, and the script inside is code', () => {
   const state = freshState();
   const pieces = (text: string, lang: Lang = 'clike'): (string | null)[][] =>

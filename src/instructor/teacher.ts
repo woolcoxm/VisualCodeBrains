@@ -1,11 +1,13 @@
-import type { ChatPort, HintCard, Thinking } from '../contract/chat';
+import type { ChatPort, HintCard, RunCard, Thinking } from '../contract/chat';
 import type { ResolvedLesson } from '../contract/resolve';
 import type { HintSpec, ResolvedHint } from '../contract/types';
 import type { Snapshot } from './context';
 import { ModelError, refusesPictures, textOf, type ChatMessage, type OnThinking, type Picture } from './model';
-import { INSTRUCTOR_PROMPT, learnerContent } from './prompt';
+import { INSTRUCTOR_PROMPT, learnerContent, renderTools } from './prompt';
 import type { PinSummary } from './prompt';
-import { parseReply, visibleText } from './protocol';
+import { commandProblem, parseReply, visibleText } from './protocol';
+import type { RunSpec } from './protocol';
+import type { RunResult } from './runner';
 import type { ShownPicture } from './vision';
 
 export type AskModel = (messages: ChatMessage[], onText: (piece: string) => void, signal: AbortSignal, onThinking?: OnThinking) => Promise<string>;
@@ -20,10 +22,17 @@ export interface TeacherPorts {
   /** Where the hints on screen are now, after the learner may have moved code around. */
   onScreen: () => PinSummary[];
   /**
-   * A picture of the learner's page as it looks right now: nothing when there is no page to
-   * open, or when it has not changed since the last picture.
+   * Pictures for this turn, of the page as it looks right now (only when it has changed
+   * since the last picture), and of the program when it has just been run.
    */
-  look?: (snapshot: Snapshot, signal: AbortSignal) => Promise<ShownPicture | undefined>;
+  look?: (snapshot: Snapshot, signal: AbortSignal, run?: RunResult) => Promise<ShownPicture[]>;
+  /**
+   * Builds and runs the learner's program when they ask for a look at their work. It
+   * changes no file. Nothing when the learner has switched that off.
+   */
+  run?: (spec: RunSpec, signal: AbortSignal) => Promise<RunResult | undefined>;
+  /** What is installed on the computer to build and run with, as lines for the instructor. */
+  tools?: () => Promise<string[]>;
   chat: ChatPort;
 }
 
@@ -34,10 +43,12 @@ export interface LessonState {
   history: ChatMessage[];
   turns: number;
   hintsSoFar: number;
+  /** How the instructor last said to build and run the work, when it has said. */
+  run?: RunSpec;
 }
 
-/** One request for a reply. `remember` is what later turns are told the learner said, when that is shorter than `text`. `picture` is a picture the learner sent with their words. */
-type Turn = { kind: 'say' | 'review'; text: string; remember?: string; picture?: Picture };
+/** One request for a reply. `remember` is what later turns are told the learner said, when that is shorter than `text`. `picture` is a picture they sent with their words. `runIt` builds and runs the program first, when there is a way to. */
+type Turn = { kind: 'say' | 'review'; text: string; remember?: string; picture?: Picture; runIt?: boolean };
 
 /** The most messages kept from earlier turns. */
 const HISTORY_MESSAGES = 20;
@@ -45,7 +56,7 @@ const MESSAGE_CHARS = 4_000;
 
 const NEXT_STEP = 'I have finished this step. What is the next one?';
 const BIGGER_HINT = 'I am stuck on this step. Give me a more specific hint, but still do not write the code for me.';
-const CHECK = 'The learner asks you to check their work. Look at the files, at anything under <terminal>, and at any picture. Say what is right so far, then give the next step or the next question.';
+const CHECK = 'The learner asks you to check their work. Look at the files, at anything under <terminal> and <run>, and at any picture. Say what is right so far, then give the next step or the next question.';
 export const FIRST_LOOK = 'The learner has not said what they want to build, and has asked you to check their work. Look at <files> and at any picture. Say in one or two sentences what the code does as it stands and anything that stands out, without writing code. Then ask what they want to build or change.';
 const SAY_THE_GOAL_FIRST = 'Tell me first what you want to build: type it in the box below and press Enter. I will then guide you step by step.';
 const CANNOT_SEE = 'This model does not take pictures, so the instructor goes by your code alone. When something on the page looks wrong to you, tell it what you see.';
@@ -73,12 +84,22 @@ export class Teacher {
   private generation = 0;
   /** False once the model has shown that it cannot take pictures. */
   private showsPictures = true;
+  /** How the instructor last said to build and run the work. It is run when the learner asks for a look. */
+  private lastRun: RunSpec | undefined;
+  /** The rules the model is given, with what is on the computer added once it is known. */
+  private rules: string = INSTRUCTOR_PROMPT;
+  private askingTools: Promise<void> | undefined;
 
   constructor(private readonly ports: TeacherPorts) {}
 
   /** Whether a lesson is under way. */
   get active(): boolean {
     return this.started;
+  }
+
+  /** How the instructor last said to build and run the work, when it has said. */
+  get howToRun(): RunSpec | undefined {
+    return this.lastRun;
   }
 
   /** Whether the learner has said what they want to build. */
@@ -168,7 +189,8 @@ export class Teacher {
       });
     }
     this.ports.chat.learner('Check my work', true);
-    return this.run({ kind: 'review', text: CHECK });
+    // The program is built and run first, when there is a way to: what it did is half of what there is to see.
+    return this.run({ kind: 'review', text: CHECK, runIt: true });
   }
 
   /** Looks at the work without being asked, after an edit or a command. */
@@ -196,13 +218,14 @@ export class Teacher {
     this.turns = 0;
     this.queued = [];
     this.showsPictures = true;
+    this.lastRun = undefined;
     this.ports.chat.reset('');
     this.ports.chat.status('idle', 'Ready. Type what you want to build');
     this.changed();
   }
 
   save(): LessonState {
-    return { goal: this.goal, history: this.history, turns: this.turns, hintsSoFar: this.hintsSoFar };
+    return { goal: this.goal, history: this.history, turns: this.turns, hintsSoFar: this.hintsSoFar, ...(this.lastRun ? { run: this.lastRun } : {}) };
   }
 
   /** Brings back a saved conversation. The hints are not saved: the learner asks for a look to get them again. */
@@ -215,6 +238,8 @@ export class Teacher {
     this.history = state.history.filter((message) => message && typeof message.content === 'string');
     this.turns = state.turns ?? 0;
     this.hintsSoFar = state.hintsSoFar ?? 0;
+    // Only a run as it was checked is brought back: the saved state comes from a file.
+    this.lastRun = validRun(state.run);
     this.ports.chat.show(this.goal, this.history.map((message) => ({ role: message.role, content: textOf(message.content) })));
     this.ports.chat.note('This is where the conversation stood. The hints are not on screen any more: choose **Check my work** to get them back.');
     this.ports.chat.status('idle', 'Watching for your edits');
@@ -231,6 +256,7 @@ export class Teacher {
     this.turns = 0;
     this.hintsSoFar = 0;
     this.queued = [];
+    this.lastRun = undefined;
     // The model may have been changed since the last lesson, so it is given a chance to see again.
     this.showsPictures = true;
   }
@@ -262,22 +288,39 @@ export class Teacher {
     let thought: Thinking | undefined;
 
     try {
+      // What there is on the computer is found out once, and put with the rules the model is given.
+      await this.knowTheComputer();
+      if (overtaken()) {
+        return;
+      }
+      let result: RunResult | undefined;
+      if (input.runIt && this.lastRun && this.ports.run) {
+        // The learner asked for a look at their work: the program is built and run first, and nothing is changed.
+        this.ports.chat.status('thinking', 'Running your program');
+        result = await this.ports.run(this.lastRun, controller.signal);
+        if (overtaken()) {
+          return;
+        }
+        if (result) {
+          this.ports.chat.ran(cardOf(result));
+        }
+      }
       const snapshot = await this.ports.snapshot();
       if (overtaken()) {
         return;
       }
-      const seen = { text: input.text, snapshot, onScreen: this.ports.onScreen() };
-      const page = this.showsPictures ? await this.look(snapshot, controller.signal) : undefined;
+      const seen = { text: input.text, snapshot, onScreen: this.ports.onScreen(), run: result };
+      const pictures = this.showsPictures ? await this.look(snapshot, controller.signal, result) : [];
       if (overtaken()) {
         return;
       }
       const askOnce = (content: ChatMessage['content']): Promise<string> => {
-        // The learner may have pressed Stop while the page was being looked at.
+        // The learner may have pressed Stop while the work was being looked at.
         if (controller.signal.aborted) {
           return Promise.reject(new DOMException('Stopped.', 'AbortError'));
         }
         const request: ChatMessage[] = [
-          { role: 'system', content: INSTRUCTOR_PROMPT },
+          { role: 'system', content: this.rules },
           ...this.history,
           { role: 'user', content },
         ];
@@ -300,7 +343,7 @@ export class Teacher {
           }
         }, controller.signal, onThinking);
       };
-      const withPictures = learnerContent({ ...seen, page, sent: input.picture });
+      const withPictures = learnerContent({ ...seen, pictures, sent: input.picture });
       try {
         raw = await askOnce(withPictures);
       } catch (error) {
@@ -324,6 +367,9 @@ export class Teacher {
       }
       for (const warning of reply.warnings) {
         console.warn(`Brain: ${warning}`);
+      }
+      if (reply.run) {
+        this.lastRun = reply.run;
       }
       this.history = trimHistory([
         ...this.history,
@@ -372,19 +418,65 @@ export class Teacher {
    * The learner's page, when there is one to show. The learner is told that it is being
    * looked at, because opening it takes a moment.
    */
-  private async look(snapshot: Snapshot, signal: AbortSignal): Promise<ShownPicture | undefined> {
+  /**
+   * What there is to see beyond the text: the learner's page, or their program running.
+   * The learner is told that it is being looked at, because opening it takes a moment.
+   */
+  private async look(snapshot: Snapshot, signal: AbortSignal, run: RunResult | undefined): Promise<ShownPicture[]> {
     if (!this.ports.look) {
-      return undefined;
+      return [];
     }
-    this.ports.chat.status('thinking', 'Looking at your page');
+    this.ports.chat.status('thinking', 'Looking at your work');
     try {
-      return await this.ports.look(snapshot, signal);
+      return (await this.ports.look(snapshot, signal, run)) ?? [];
     } finally {
       if (!signal.aborted) {
         this.ports.chat.status('thinking');
       }
     }
   }
+
+  /** Finds out what is on the computer the first time it matters, and adds it to the rules. */
+  private knowTheComputer(): Promise<void> {
+    this.askingTools ??= (async () => {
+      try {
+        this.rules = `${INSTRUCTOR_PROMPT}\n\n${renderTools(await (this.ports.tools?.() ?? []))}`;
+      } catch (error) {
+        console.warn('Brain: what is installed on this computer could not be found out.', error);
+      }
+    })();
+    return this.askingTools;
+  }
+}
+
+/** How a run is shown in the conversation: the commands, how each ended, and the last of what was printed. */
+function cardOf(result: RunResult): RunCard {
+  const last = [...result.steps].reverse().find((step) => step.output.trim());
+  const lines = (last?.output ?? '').trimEnd().split('\n');
+  return {
+    steps: result.steps.map((step) => ({ command: step.command, ...(step.exitCode !== undefined ? { exitCode: step.exitCode } : {}), ...(step.stopped ? { stopped: true } : {}) })),
+    output: lines.slice(-RUN_CARD_LINES).join('\n'),
+    ...(result.problem ? { problem: result.problem } : {}),
+  };
+}
+
+/** The most lines of what was printed that the run's card shows. */
+const RUN_CARD_LINES = 10;
+
+/**
+ * The run as it was saved with a lesson, taken back only if it is still a run that can be
+ * made: what is saved comes from a file, and is read like anything else from one.
+ */
+function validRun(value: unknown): RunSpec | undefined {
+  if (typeof value !== 'object' || value === null) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const commands = Array.isArray(record.commands) ? record.commands.filter((item): item is string => typeof item === 'string') : [];
+  if (commands.length === 0 || commands.some((command) => commandProblem(command))) {
+    return undefined;
+  }
+  return { commands, shows: record.shows === 'window' ? 'window' : 'terminal', seconds: typeof record.seconds === 'number' ? record.seconds : 3 };
 }
 
 function toCard(hint: ResolvedHint): HintCard {

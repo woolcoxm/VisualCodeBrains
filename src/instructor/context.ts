@@ -69,26 +69,38 @@ export interface CandidateFile {
   changed: boolean;
 }
 
-const TEXT_EXTENSIONS = new Set([
-  'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'mts', 'cts', 'json', 'py', 'html', 'htm', 'css', 'scss', 'less',
-  'md', 'txt', 'yml', 'yaml', 'toml', 'xml', 'csv', 'java', 'kt', 'kts', 'c', 'h', 'cpp', 'hpp', 'cs', 'go',
-  'rs', 'php', 'rb', 'swift', 'sh', 'ps1', 'bat', 'cmd', 'sql', 'vue', 'svelte', 'lua', 'r', 'gradle',
-  'properties', 'ini', 'cfg', 'conf',
+/**
+ * What a file is never when it holds something a person wrote, whatever the language:
+ * programs and libraries as built, the pieces a compiler leaves, pictures, sound, films,
+ * archives, fonts, databases, and files that only a tool reads.
+ */
+const NOT_TEXT = new Set([
+  'exe', 'dll', 'so', 'dylib', 'a', 'lib', 'o', 'obj', 'class', 'jar', 'war', 'pyc', 'pyo', 'pyd', 'node', 'wasm', 'pdb', 'ilk',
+  'png', 'jpg', 'jpeg', 'gif', 'bmp', 'ico', 'webp', 'avif', 'tiff', 'psd', 'pdf',
+  'zip', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'tar', 'iso', 'dmg',
+  'mp3', 'wav', 'ogg', 'flac', 'aac', 'm4a', 'mp4', 'mkv', 'avi', 'mov', 'webm',
+  'woff', 'woff2', 'ttf', 'otf', 'eot', 'db', 'sqlite', 'sqlite3', 'dat', 'bin', 'cache', 'map', 'lock',
 ]);
-const PLAIN_NAMES = new Set(['dockerfile', 'makefile', 'rakefile', 'gemfile', 'procfile', 'license', '.gitignore', '.editorconfig']);
-const SKIP_FOLDERS = new Set(['node_modules', '.git', '.venv', 'venv', '__pycache__', 'out', 'build', 'dist', 'target', '.vscode-test', 'coverage']);
+/** Folders that hold what tools make of the work, or their own state, rather than the work itself. */
+const SKIP_FOLDERS = new Set([
+  'node_modules', '.git', '.venv', 'venv', '__pycache__', '__pypackages__', 'out', 'build', 'dist', 'target', 'obj',
+  'cmakefiles', '.cache', '.idea', '.vs', '.zig-cache', 'zig-out', '.dart_tool', '.gradle', '.mypy_cache', '.pytest_cache', '.ruff_cache',
+  '.vscode-test', 'coverage',
+]);
 
 /**
- * Whether a file is worth showing to the model. False for what it does not need (installed
- * packages, built output) and for files that often hold secrets, which never leave this computer.
+ * Whether a file is worth showing to the model: anything that is text, in any language.
+ * False for what it does not need (installed packages, built output, pictures and the
+ * like) and for files that often hold secrets, which never leave this computer. Whether
+ * a file really is text is checked when it is read.
  */
 export function isShareable(path: string): boolean {
   const parts = path.replace(/\\/g, '/').split('/');
   const name = (parts[parts.length - 1] ?? '').toLowerCase();
-  if (parts.some((part) => SKIP_FOLDERS.has(part.toLowerCase()))) {
+  if (parts.slice(0, -1).some((part) => SKIP_FOLDERS.has(part.toLowerCase()) || /\.dir$/i.test(part))) {
     return false;
   }
-  if (/\.(pem|key|p12|pfx|jks|keystore|map)$/.test(name) || name.endsWith('.min.js') || name.endsWith('.lock') || name === 'package-lock.json') {
+  if (/lock\.(json|ya?ml)$/.test(name) || name.endsWith('.lock') || name.endsWith('.min.js')) {
     return false;
   }
   // An example environment file is documentation. Any other .env file may hold real secrets.
@@ -101,8 +113,13 @@ export function isShareable(path: string): boolean {
   if (/^(credentials|secrets?|id_rsa|id_dsa|id_ecdsa|id_ed25519|\.netrc|\.npmrc|\.git-credentials)(\.|$)/.test(name)) {
     return false;
   }
-  const extension = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : '';
-  return TEXT_EXTENSIONS.has(extension) || PLAIN_NAMES.has(name);
+  if (/\.(pem|key|p12|pfx|jks|keystore)$/.test(name)) {
+    return false;
+  }
+  // The last part of the name, or the whole of a name that starts with a dot: ".gitignore" is not a "gitignore" file.
+  const stem = name.startsWith('.') && !name.slice(1).includes('.') ? '' : name;
+  const extension = stem.includes('.') ? stem.slice(stem.lastIndexOf('.') + 1) : '';
+  return !NOT_TEXT.has(extension);
 }
 
 /**

@@ -116,26 +116,58 @@ your work and answers. It is shown exactly which lines you changed since its las
 it talks about what you really did. The pause button at the top of the panel switches this
 off.
 
+## It runs your program
+
+Code says what a program should do. Only running it says whether it does. When the
+instructor has said how to build and run your work, **Check my work** does that first, in a
+terminal called **Brain: run** that you can watch:
+
+- **A program that prints or draws in the terminal** is run there. Brain reads everything
+  from the first character, rebuilds the screen as the program left it (a game that moves
+  the cursor comes out as the board you see, colors included), and stops the program after
+  a few seconds.
+- **A program that opens a window** is started, its window is photographed a few seconds
+  later, and it is closed again. Only that window is photographed.
+- The instructor is shown what was printed, how each command ended, and the screen or the
+  window. If something failed, it starts from the first error.
+
+Nothing of yours is changed. Every command comes from the instructor, is shown in the
+conversation, and is refused if it looks as if it could delete files or change how the
+computer works. To switch running off, set `brain.runOnCheck` to `false`.
+
+Every language works the same way, because the commands are the instructor's. It knows what
+is on your computer: Brain finds the compilers and runtimes that are installed (Microsoft's
+compiler, g++, Python, Node, Cargo, Go, Java, .NET) and the terminal you use, and tells the
+instructor, so that its commands work on your machine.
+
+Photographing a window works on Windows only, for now. On macOS and Linux the output is
+read, but the window is not photographed.
+
 ## It sees what you see
 
-Code says what a page should do. Only the page says whether it worked: a background that
-came out red, a button off the edge, a picture that never loaded. So the instructor is shown
-the page.
+Code says what a program should do. Only the running program says whether it worked: a
+background that came out red, a button off the edge, a picture that never loaded, a board
+drawn wrong. So the instructor is shown the page, or the program.
 
 - **Your page, photographed by Brain.** When your project has a web page, Brain opens it in
   a browser on your computer each time it looks at your work and the page has changed, and
   takes a picture. The browser runs with no window, in a profile of its own that is thrown
   away, so nothing is disturbed and nothing of your own browser is read. The picture is of
-  the page as it looks the moment it opens. Nothing else on your screen is ever captured.
+  the page as it looks the moment it opens.
+- **Your program, when Brain runs it.** Its screen, or its window, as described above.
 - **Anything else, shown by you.** Paste a screenshot into the chat, drop an image on it, or
-  choose the paperclip. It goes to the instructor with your words: an error dialog, a window
-  Brain cannot open, or something you want yours to look like.
+  choose the paperclip. It goes to the instructor with your words: an error dialog, a
+  window Brain cannot open, or something you want yours to look like.
+
+Nothing else on your screen is ever captured: not the window of any other program, and not
+the rest of your own browser.
+
 - **If your page runs on a server**, as most frameworks make it do, tell Brain the address in
   the setting `brain.pageAddress` and it photographs that instead.
 - **The model has to take pictures.** Most newer ones do. If yours cannot, Brain says so
-  once and goes by the code alone; describe what you see instead.
+  once and goes by the code and the output alone; describe what you see instead.
 
-It needs a browser on the computer: Edge, which comes with Windows, or Chrome. Brain finds
+Pages need a browser on the computer: Edge, which comes with Windows, or Chrome. Brain finds
 one by itself. To point it at another, set `brain.browserPath`.
 
 ## You can watch it think
@@ -155,7 +187,7 @@ did not exist instead of finding the real one.
 2. In VS Code, open the Extensions view, choose **Views and More Actions...** (**&middot;&middot;&middot;**),
    then **Install from VSIX...**, and pick the file. Or, from a terminal:
    ```
-   code --install-extension brain-0.3.0.vsix
+   code --install-extension brain-0.4.0.vsix
    ```
 3. Reload the window when asked.
 
@@ -219,20 +251,24 @@ whenever a file with hints is opened. If that gets in the way, set `comments.ope
 | `brain.vision` | `true` | Show the instructor a picture of your page with each look at your work, so that it can see what you see. A picture you paste in is sent whatever this is set to. |
 | `brain.pageAddress` | | Where your page is shown when it runs on a server of its own, such as `http://localhost:3000`. Leave it empty for Brain to open the HTML file in your project itself. |
 | `brain.browserPath` | | The program that opens your page for its picture. Leave it empty for Brain to find Edge or Chrome by itself. |
+| `brain.runOnCheck` | `true` | When you choose **Check my work** and the instructor has said how to build and run your program, have Brain build and run it first, and show the instructor what it printed and drew. It changes nothing of yours. |
 
 ## Your code, your pictures and your key
 
 The instructor can only teach from what it can see, so it is sent the text files of the
-project, with line numbers, what the terminal printed, a picture of your page when there is
-one, and any picture you send. It is never sent:
+project, with line numbers, what the terminal printed, what your program printed and drew
+when Brain ran it, a picture of your page when there is one, a picture of your program's
+window when it opens one, and any picture you send. It is also told which compilers and
+runtimes are installed on your computer, and which terminal you use. It is never sent:
 
 - files that often hold secrets: `.env`, keys, credentials, `.npmrc`, `.git-credentials`;
 - installed packages (`node_modules`), lock files, minified files and source maps;
-- anything that is not a text file, such as pictures.
+- anything that is not a text file, such as pictures, programs and libraries as built, and
+  whatever a build leaves in `build`, `dist`, `target`, `obj` and the like.
 
 Your key goes from VS Code's secret storage to the service you named, and nowhere else.
 Brain does not work in a folder you have not trusted, and nothing outside your project's
-own page is ever captured.
+own page, and your own program's window, is ever captured.
 
 ## Try it without a model
 
@@ -244,7 +280,7 @@ focus window.
 
 ```
 src/contract/    The format hints are written in, and the matching that keeps a hint on its line.
-src/instructor/  The instructor: its rules, how it reads your work, how it photographs the page, the turn loop, the model connection.
+src/instructor/  The instructor: its rules, how it reads your work, how it photographs the page and runs your program, what it is told about your computer, the turn loop, the model connection.
 src/display/     Everything that draws: the chat panel, the pins in the editor, the focus window.
 sample/          The small program the sample lesson teaches on.
 demo/            A whole lesson with nobody at the keyboard, for taking pictures.
@@ -258,10 +294,13 @@ Checks:
 
 - `npm test`: the unit tests.
 - `npm run smoke`: runs the extension in a real VS Code window against the stand-in model,
-  and reports what worked. Takes about a minute; leave the window alone.
+  and reports what worked. It builds a C++ program with Microsoft's compiler when there is
+  one, runs a Python program that draws on the terminal, and photographs a test window.
+  Takes a few minutes; leave the window alone.
 - `npm run try -- <address> <model> "<what you want to build>" [folder]`: asks a real model
   for a first step, and prints what came back. With `BRAIN_TRY_CHECK=1` it asks for a check
-  of the folder's work instead. When the folder has a web page, a picture of it goes too.
+  of the folder's work instead. When the folder has a web page, a picture of it goes too,
+  and the instructor is always told what is installed on the computer.
 - `npm run preview`: writes the focus window and the chat panel as plain pages to
   `build/preview/`.
 - `BRAIN_API_KEY=<key> npm run demo -- <address> <model>`: runs a whole lesson against a real
@@ -273,7 +312,7 @@ Checks:
 To work on the extension, run `npm install` once and press `F5`: a second VS Code window
 opens with Brain in it.
 
-A release is made by pushing a tag such as `v0.2.1`. The tests run, the package is built,
+A release is made by pushing a tag such as `v0.4.1`. The tests run, the package is built,
 and a GitHub release is published with the `.vsix` attached. What changed goes in
 [CHANGELOG.md](CHANGELOG.md) first.
 
@@ -292,6 +331,11 @@ This is an early version.
 - Taking pictures has been tried with Edge on Windows and one model that can see. Chrome,
   macOS and Linux should work the same way, since the same browser switches are used
   everywhere, but they have not been tried.
+- Running programs has been tried with Microsoft's compiler and Python on Windows. Other
+  languages work the same way, since the commands are the instructor's, but each has to be
+  tried to be sure. A window is photographed on Windows only.
+- The instructor is told which compilers are on the computer by looking in the usual places
+  and on the PATH. One installed somewhere unusual has to be pointed out in the lesson.
 - It is not on the Marketplace yet. Install it from the release file.
 
 Problems and ideas are welcome in [Issues](https://github.com/woolcoxm/VisualCodeBrains/issues).

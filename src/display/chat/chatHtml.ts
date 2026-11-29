@@ -1,5 +1,4 @@
-import type { ChatItem, HintCard } from '../../contract/chat';
-import { KINDS } from '../../contract/kinds';
+import type { ChatItem, HintCard } from '../../contract/chat';import { KINDS } from '../../contract/kinds';
 import { escapeHtml } from '../highlight';
 import { inlineMarkdown, paragraphs } from '../markdown';
 import { PREVIEW_THEME } from '../previewTheme';
@@ -91,7 +90,23 @@ export function renderChatItem(item: ChatItem): string {
       return `<article class="msg teacher" data-id="${item.id}" data-state="${item.state}">` +
         `${thoughtOf(item)}${text}${item.hints.map(renderCard).join('')}${problem}</article>`;
     }
+    case 'run':
+      return renderRun(item);
   }
+}
+
+/** A run of the program as it happened: each command and how it ended, then the last of what was printed. */
+function renderRun(run: Extract<ChatItem, { kind: 'run' }>): string {
+  const steps = run.steps.map((step) => {
+    const how = step.stopped
+      ? 'stopped after a few seconds'
+      : step.exitCode === undefined ? 'did not say how it ended' : `ended with code ${step.exitCode}`;
+    return `<div class="run-step"><code>${escapeHtml(step.command)}</code><span class="how">${how}</span></div>`;
+  }).join('');
+  return `<article class="msg run" data-id="${run.id}">` +
+    '<div class="run-head"><b>Ran your program to look at it</b><span class="quiet">nothing was changed</span></div>' +
+    `${steps}${run.output ? `<pre class="run-output">${escapeHtml(run.output)}</pre>` : ''}` +
+    `${run.problem ? `<div class="problem">${escapeHtml(run.problem)}</div>` : ''}</article>`;
 }
 
 /** How much of the thinking is shown while it goes on: the latest of it, since it is read as it comes. */

@@ -2,12 +2,88 @@ import type { ArrowRef, HintKind, HintSpec, SpotRef } from '../contract/types';
 
 const KINDS: readonly HintKind[] = ['task', 'explain', 'bug', 'better-way', 'security', 'design'];
 
+/** How a program is built and started, as the instructor describes it in its reply. */
+export interface RunSpec {
+  /** Shell commands run one after another in the project's folder, each only if the one before it worked. */
+  commands: string[];
+  /** Whether the program draws in the terminal, or opens a window of its own. */
+  shows: 'terminal' | 'window';
+  /** How long a program that keeps running, such as a game, is left before it is looked at and stopped. */
+  seconds: number;
+}
+
 export interface Reply {
   /** The explanation, without the block that carries the hints. */
   text: string;
   hints: HintSpec[];
+  /** How to build and run the work, when the reply says. */
+  run?: RunSpec;
   /** Parts of the reply that did not make sense, for the log. */
   warnings: string[];
+}
+
+/** The most commands a run may have, and the longest each may be. */
+const MAX_COMMANDS = 4;
+const MAX_COMMAND_CHARS = 400;
+/** How long a program may be left running before it is stopped, at most and by default. */
+const MAX_SECONDS = 20;
+const DEFAULT_SECONDS = 3;
+
+/**
+ * Why Brain will not run a command, when it will not. Commands come from a model, and run
+ * on the learner's computer when the learner asks for a look at their work: this is a net
+ * under the instructor's own rule to only build and run the project, not a wall. It catches
+ * what would plainly delete files or change how the computer works.
+ */
+export function commandProblem(command: string): string | undefined {
+  const text = command.trim();
+  if (!text) {
+    return 'it is empty';
+  }
+  if (text.length > MAX_COMMAND_CHARS) {
+    return 'it is too long to read';
+  }
+  if (/[\r\n]/.test(text)) {
+    return 'it holds more than one command';
+  }
+  const harmful: [RegExp, string][] = [
+    [/\b(del|erase|rd|rmdir|rm|remove-item|delete-item)\b/i, 'it can delete files'],
+    [/\b(format|diskpart|bcdedit|regsvr32|vssadmin|schtasks|mkfs|takeown|cipher\s+\/w)\b/i, 'it can change how this computer starts or runs'],
+    [/\b(reg(\.exe)?\s+(add|delete|import)|net\s+user|netsh|set-executionpolicy|attrib\b[^\n]*\+\/s|taskkill|shutdown)\b/i, 'it can change how this computer works'],
+    [/\bdd\s+if=|>\s*\/dev\/[sh]d|>\s*\\\\\.\\physicaldrive/i, 'it can wipe a disk'],
+    [/\b(sudo|runas|psexec)\b/i, 'it asks for powers the learner did not give'],
+    [/\b(curl|wget|iwr|invoke-webrequest)\b[^\n]*\|\s*\w*(ba)?sh\b/i, 'it runs whatever it downloads'],
+    [/\b(powershell|pwsh|cmd)\b[^\n]*-(enc|encodedcommand)\b/i, 'it hides what it does'],
+    [/\b(cd|chdir|pushd|set-location)\s+("?\.\.|\/|[a-z]:|~)/i, 'it leaves the project folder'],
+    [/>{1,2}\s*("?[a-z]:|~|\.\.[\\/])/i, 'it writes to a file outside the project folder'],
+  ];
+  return harmful.find(([pattern]) => pattern.test(text))?.[1];
+}
+
+/** Reads the run description out of the block, leaving out anything that cannot be run. */
+function toRun(value: unknown, warnings: string[]): RunSpec | undefined {
+  if (typeof value !== 'object' || value === null) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const commands = Array.isArray(record.commands) ? record.commands.filter((item): item is string => typeof item === 'string') : [];
+  if (commands.length === 0 || commands.length > MAX_COMMANDS) {
+    warnings.push(`The run needs between 1 and ${MAX_COMMANDS} commands, and has ${commands.length}.`);
+    return undefined;
+  }
+  for (const command of commands) {
+    const problem = commandProblem(command);
+    if (problem) {
+      warnings.push(`Brain will not run "${command.slice(0, 80)}": ${problem}.`);
+      return undefined;
+    }
+  }
+  const asked = typeof record.seconds === 'number' ? record.seconds : DEFAULT_SECONDS;
+  return {
+    commands: commands.map((command) => command.trim()),
+    shows: record.shows === 'window' ? 'window' : 'terminal',
+    seconds: Math.min(MAX_SECONDS, Math.max(1, asked)),
+  };
 }
 
 /** Where the block that carries the hints starts. */
@@ -75,7 +151,10 @@ export function parseReply(raw: string, firstHintId = 1): Reply {
       hints.push(hint);
     }
   }
-  return { text, hints, warnings };
+  // The run belongs at the top of the block, beside the hints. A model sometimes puts it inside one of the hints, and it means the same.
+  const run = (parsed as { run?: unknown }).run
+    ?? list.map((item) => (typeof item === 'object' && item !== null ? (item as { run?: unknown }).run : undefined)).find((value) => value !== undefined);
+  return { text, hints, run: toRun(run, warnings), warnings };
 }
 
 function toHint(item: unknown, id: string, warnings: string[]): HintSpec | undefined {
@@ -117,6 +196,10 @@ function toSpot(item: unknown): SpotRef | undefined {
   }
   if (tag) {
     spot.tag = tag;
+  }
+  // The line the instructor says it means, which settles it when the same words are on more than one line.
+  if (typeof record.line === 'number' && Number.isInteger(record.line) && record.line > 0) {
+    spot.line = record.line;
   }
   return spot;
 }

@@ -2,7 +2,7 @@
   "name": "brain",
   "displayName": "Brain",
   "description": "A coding instructor that guides you through building a project and pins hints to your code, without ever writing it for you.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "woolc",
   "license": "MIT",
   "repository": {
@@ -169,6 +169,12 @@
           "scope": "application",
           "default": "",
           "description": "The program that opens your page for its picture, such as the full path to msedge.exe or chrome. Leave it empty for Brain to find Edge or Chrome by itself."
+        },
+        "brain.runOnCheck": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "When you choose Check my work and the instructor has said how to build and run your program, have Brain build and run it first, in a terminal you can see, and show the instructor what it printed and drew. It changes nothing of yours. Brain refuses a command that it thinks could delete files or change how the computer works."
         }
       }
     }

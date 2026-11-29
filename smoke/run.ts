@@ -1,11 +1,13 @@
+import { execFile } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { ChatItem } from '../src/contract/chat';
 import type { Instructor } from '../src/extension';
 import { SAMPLE_FILE, sampleLesson } from '../src/instructor/sampleLesson';
+import { msvcEnvironment } from '../src/instructor/toolchain';
 import {
-  MOCK_FIRST_PINNED, MOCK_FIRST_TEXT, MOCK_GOAL, MOCK_LATER_PINNED, MOCK_SEEN_PICTURE, MOCK_WAITING_TITLE,
+  MOCK_FIRST_PINNED, MOCK_FIRST_TEXT, MOCK_GOAL, MOCK_LATER_PINNED, MOCK_RUN_FILE, MOCK_SEEN_PICTURE, MOCK_SEEN_SCREEN, MOCK_WAITING_TITLE,
 } from '../support/mockLesson';
 
 /**
@@ -388,6 +390,135 @@ async function lessonSteps(check: Check, report: string[], save: (state: string)
     } finally {
       await vscode.commands.executeCommand('brain.endLesson');
       await vscode.workspace.fs.delete(page);
+    }
+  });
+
+  await check('a program that draws in the terminal is run when the work is checked, and the screen it drew reaches the instructor', async (app) => {
+    const folder = vscode.workspace.workspaceFolders?.[0].uri as vscode.Uri;
+    const program = vscode.Uri.joinPath(folder, MOCK_RUN_FILE);
+    // The sample program is put out of sight for this step, so that the project holds nothing but the game: a real model,
+    // asked to look at a project with two programs in it, picks one of them to run.
+    const sampleFile = vscode.Uri.joinPath(folder, SAMPLE_FILE);
+    const sampleHidden = vscode.Uri.joinPath(folder, 'sample', 'todo.hidden.bin');
+    await vscode.workspace.fs.rename(sampleFile, sampleHidden);
+    // A game in miniature: it clears the terminal, hides the cursor, draws with colors by moving the cursor, and never ends.
+    await vscode.workspace.fs.writeFile(program, Buffer.from([
+      'import sys, time',
+      'sys.stdout.write("\\x1b[2J\\x1b[?25l")',
+      'sys.stdout.write("\\x1b[1;1H\\x1b[32m@@@\\x1b[0m")',
+      'sys.stdout.write("\\x1b[2;3H\\x1b[41m*\\x1b[0m")',
+      'sys.stdout.write("\\x1b[3;1H+--+")',
+      'sys.stdout.flush()',
+      'while True:',
+      '    time.sleep(1)',
+      '',
+    ].join('\n')));
+    try {
+      await app.teacher.check();
+      await settled(app, 1, 'the first reply', TURN_TIMEOUT_MS + 30_000);
+      const first = replies(app)[0];
+      expect(first?.state === 'done', `the first reply did not arrive: ${first?.error ?? first?.state}`);
+      expect(app.teacher.howToRun !== undefined, `the instructor said no way to run the program: ${first.text.slice(0, 160)}`);
+      await app.teacher.check();
+      await settled(app, 2, 'the reply after the run', TURN_TIMEOUT_MS + 30_000);
+      const reply = replies(app).at(-1);
+      expect(reply?.state === 'done', `the reply did not arrive: ${reply?.error ?? reply?.state}`);
+      const run = app.chat.conversation.find((item) => item.kind === 'run');
+      expect(run?.kind === 'run', 'nothing was run before the look');
+      if (run.kind === 'run') {
+        expect(run.steps.length === 1 && run.steps[0]?.command.includes(MOCK_RUN_FILE), `ran ${run.steps.map((step) => step.command).join('; ')}`);
+        expect(run.steps[0]?.stopped === true, 'a program that keeps running should have been stopped after its time');
+      }
+      if (!LIVE) {
+        expect(run.kind === 'run' && run.steps[0]?.command === `python ${MOCK_RUN_FILE}`, `ran ${run.kind === 'run' ? run.steps.map((step) => step.command).join('; ') : ''}`);
+        expect(reply.text.startsWith(MOCK_SEEN_SCREEN), `the instructor was not shown the screen: ${reply.text.slice(0, 120)}`);
+        const screen = reply.text.split('```')[1] ?? '';
+        expect(screen.includes('\n@@@') && screen.includes('+--+') && screen.includes('*'), `the screen came out wrong:\n${screen}`);
+        return 'the program ran, was stopped, and its screen went with the request';
+      }
+      report.push('', 'How the instructor said to run it:', indented(first.text), '', 'What the instructor said after the program ran:', indented(reply.text), '');
+      save('RUNNING');
+      const about = reply.text.split('\n').find((line) => /@@@|\+--\+|\*|green|red|box|square|snake|screen|grid|draw/i.test(line));
+      return about ? `it saw the screen: "${about.trim().slice(0, 120)}"` : 'it said nothing about what the program drew';
+    } finally {
+      await vscode.commands.executeCommand('brain.endLesson');
+      await Promise.resolve(vscode.workspace.fs.delete(program)).catch(() => undefined);
+      await vscode.workspace.fs.rename(sampleHidden, sampleFile);
+    }
+  });
+
+  await check('a C++ program is built with the compiler on this computer, run, and what it printed reaches the end', async (app) => {
+    const vars = process.platform === 'win32' ? await msvcEnvironment() : undefined;
+    if (!vars) {
+      report.push('      (not tried here: Microsoft\'s compiler is not on this computer)');
+      return 'not tried on this computer';
+    }
+    const folder = vscode.workspace.workspaceFolders?.[0].uri;
+    const made = ['hello.cpp', 'hello.exe', 'hello.obj'].map((name) => vscode.Uri.joinPath(folder as vscode.Uri, name));
+    await vscode.workspace.fs.writeFile(made[0] as vscode.Uri, Buffer.from(
+      '#include <iostream>\n\nint main() {\n  std::cout << "hello from C++" << std::endl;\n  return 0;\n}\n'));
+    try {
+      const result = await app.runner.run({
+        commands: [`cmd /c 'call "${vars}" >nul && cl /EHsc /Fe:hello.exe hello.cpp'`, '.\\hello.exe'],
+        shows: 'terminal',
+        seconds: 2,
+      }, new AbortController().signal);
+      expect(result.problem === undefined, result.problem ?? 'the run stopped early');
+      const build = result.steps[0];
+      const ran = result.steps[1];
+      expect(build?.exitCode === 0, `the build did not work (code ${build?.exitCode}): ${build?.output.slice(0, 500)}`);
+      expect(ran?.exitCode === 0 && ran.output.includes('hello from C++'), `the program did not say hello: ${ran?.output.slice(0, 300)}`);
+      return `built with cl (${build.output.split('\n')[0]?.trim() || 'nothing to say'}) and run`;
+    } finally {
+      for (const file of made) {
+        await Promise.resolve(vscode.workspace.fs.delete(file)).catch(() => undefined);
+      }
+    }
+  });
+
+  await check('a program that opens a window has that window photographed, and is closed afterwards', async (app) => {
+    if (process.platform !== 'win32') {
+      report.push('      (not tried here: photographing a window works on Windows only, for now)');
+      return 'not tried on this computer';
+    }
+    const folder = vscode.workspace.workspaceFolders?.[0].uri;
+    const script = vscode.Uri.joinPath(folder as vscode.Uri, 'brain-test-window.ps1');
+    await vscode.workspace.fs.writeFile(script, Buffer.from([
+      'Add-Type -AssemblyName System.Windows.Forms',
+      'Add-Type -AssemblyName System.Drawing',
+      '$form = New-Object System.Windows.Forms.Form',
+      '$form.Text = "Brain test window"',
+      '$form.Width = 460',
+      '$form.Height = 320',
+      '$form.BackColor = [System.Drawing.Color]::FromArgb(200, 40, 40)',
+      '$label = New-Object System.Windows.Forms.Label',
+      '$label.Text = "hello from a window"',
+      '$label.ForeColor = [System.Drawing.Color]::White',
+      '$label.AutoSize = $true',
+      '$label.Location = New-Object System.Drawing.Point(110, 130)',
+      '$form.Controls.Add($label)',
+      '# It closes by itself if nobody closes it, so that nothing is left running.',
+      '$timer = New-Object System.Windows.Forms.Timer',
+      '$timer.Interval = 30000',
+      '$timer.Add_Tick({ $form.Close() })',
+      '$timer.Start()',
+      '[System.Windows.Forms.Application]::Run($form) | Out-Null',
+      '',
+    ].join('\n')));
+    try {
+      const result = await app.runner.run({ commands: ['powershell -NoProfile -ExecutionPolicy Bypass -File brain-test-window.ps1'], shows: 'window', seconds: 1 }, new AbortController().signal);
+      expect(result.window, `no window was photographed: ${result.problem ?? 'nothing came of it'}`);
+      expect(result.window.base64.length > 2000, 'the picture is too small to be a window');
+      writeFileSync(path.join(path.dirname(RESULT_FILE), 'smoke-window.png'), Buffer.from(result.window.base64, 'base64'));
+      await pause(1500);
+      // Counted by its command line, and not the process that does the counting, which holds the same words.
+      const left = await new Promise<number>((resolve) => execFile('powershell.exe', ['-NoProfile', '-Command',
+        "(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'powershell.exe' -and $_.ProcessId -ne $PID -and $_.CommandLine -like '*brain-test-window*' } | Measure-Object).Count"],
+        { windowsHide: true }, (error, stdout) => resolve(error ? -1 : Number(String(stdout).trim()))));
+      expect(left === 0, `the program is still running (${left} processes)`);
+      return `a ${Math.round(Buffer.from(result.window.base64, 'base64').length / 1024)} KB picture, in build/smoke-window.png`;
+    } finally {
+      await Promise.resolve(vscode.workspace.fs.delete(script)).catch(() => undefined);
     }
   });
 }

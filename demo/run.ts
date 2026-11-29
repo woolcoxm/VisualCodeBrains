@@ -148,6 +148,12 @@ function keep(app: Instructor, folder: vscode.Uri, current: { file?: string; con
     if (item.kind === 'teacher') {
       return `**Brain:** ${item.text}`;
     }
+    if (item.kind === 'run') {
+      // A run of the program Brain made: what was run, how each ended, and the last of what it printed.
+      const ran = item.steps.map((step) =>
+        `\`${step.command}\` (${step.stopped ? 'stopped after a few seconds' : step.exitCode === undefined ? 'no end code' : `ended with code ${step.exitCode}`})`).join(', then ');
+      return `Brain ran ${ran}, to look at the program. Nothing was changed.${item.output ? ` The last of what it printed:\n\n\`\`\`\n${item.output}\n\`\`\`` : ''}`;
+    }
     return item.kind === 'learner' ? `**Learner:** ${item.text}` : `*${item.text}*`;
   });
   if (current.file && current.content !== undefined) {

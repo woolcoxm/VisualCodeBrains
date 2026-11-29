@@ -1,12 +1,14 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { Picture } from './model';
 import type { Snapshot } from './context';
+import { screenPage, type Screen } from './screen';
 
 /**
  * The instructor's eyes. A page shows things its code does not say: colors, where things
@@ -29,10 +31,12 @@ const CAPTURE_TIMEOUT_MS = 20_000;
 /** The first bytes of every PNG file. */
 const PNG_SIGNATURE = '89504e470d0a1a0a';
 
-/** A picture of the learner's page. */
+/** A picture of the learner's page, or of their program running. */
 export interface ShownPicture extends Picture {
   /** What it is a picture of: the page's path in the project, or its address. */
   name: string;
+  /** Which kind of thing it shows, which decides what the instructor is told about it. */
+  of?: 'page' | 'screen' | 'window';
 }
 
 /**
@@ -175,12 +179,17 @@ export async function serve(folder: string): Promise<Served> {
 /**
  * Opens a page and takes a picture of it. The browser runs without a window, in a profile
  * of its own that is thrown away afterwards, so the learner's own browser is neither
- * touched nor read.
+ * touched nor read. With `page`, that page is written to a file first and opened from
+ * there, since a page of any length does not fit on a command line.
  */
-export async function capture(url: string, browser: string, signal: AbortSignal): Promise<Picture> {
+export async function capture(url: string, browser: string, signal: AbortSignal, page?: string): Promise<Picture> {
   const room = await mkdtemp(path.join(tmpdir(), 'brain-page-'));
   try {
     const file = path.join(room, 'page.png');
+    const opened = page === undefined ? url : pathToFileURL(path.join(room, 'page.html')).href;
+    if (page !== undefined) {
+      await writeFile(path.join(room, 'page.html'), page, 'utf8');
+    }
     const child = spawn(browser, [
       '--headless=new',
       '--disable-gpu',
@@ -196,22 +205,161 @@ export async function capture(url: string, browser: string, signal: AbortSignal)
       '--disable-background-networking',
       '--disable-component-update',
       `--screenshot=${file}`,
-      url,
+      opened,
     ], { stdio: 'ignore', windowsHide: true });
-    await finished(child, signal);
-    const png = await readFile(file);
-    if (png.subarray(0, 8).toString('hex') !== PNG_SIGNATURE) {
-      throw new Error('The browser did not take a picture.');
-    }
-    return { mime: 'image/png', base64: png.toString('base64') };
+    await finished(child, signal, 'The browser took too long to take a picture.');
+    return await pictureIn(file, 'The browser did not take a picture.');
   } finally {
     // The browser can take a moment to let go of its profile.
     await rm(room, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }).catch(() => undefined);
   }
 }
 
-/** Waits for the browser to finish, but not for ever, and not past the learner's patience. */
-function finished(child: ChildProcess, signal: AbortSignal): Promise<void> {
+/** A screen a program drew in the terminal, as a picture for a model that sees. */
+export async function captureScreen(screen: Screen, browser: string, signal: AbortSignal): Promise<Picture> {
+  return capture('', browser, signal, screenPage(screen));
+}
+
+/** How long a program is given to open its window. */
+const WINDOW_TIMEOUT_MS = 15_000;
+
+/**
+ * A picture of the window that a program opened: the first window of any size that
+ * belongs to the program, or to something the program started. The program is left
+ * running, for the learner to close. Windows only, for now: it is done with the system's
+ * own means, and nothing is installed.
+ */
+export async function captureWindow(rootProcess: number, settleMs: number, signal: AbortSignal): Promise<Picture> {
+  if (process.platform !== 'win32') {
+    throw new Error('Brain can photograph the window of a program on Windows only, for now.');
+  }
+  const room = await mkdtemp(path.join(tmpdir(), 'brain-window-'));
+  try {
+    const file = path.join(room, 'window.png');
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(WINDOW_SCRIPT, 'utf16le').toString('base64')], {
+      env: { ...process.env, BRAIN_WINDOW_ROOT: String(rootProcess), BRAIN_WINDOW_OUT: file, BRAIN_WINDOW_SETTLE: String(Math.round(settleMs)) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    let said = '';
+    child.stdout.on('data', (chunk: Buffer) => { said += chunk.toString(); });
+    child.stderr.resume();
+    await finished(child, signal, 'Finding the window of the program took too long.', WINDOW_TIMEOUT_MS + 30_000);
+    let answer = '{}';
+    for (const line of said.split(/\r?\n/)) {
+      if (line.trim().startsWith('{')) {
+        answer = line.trim();
+      }
+    }
+    const read = JSON.parse(answer) as { ok?: boolean; problem?: string };
+    if (!read.ok) {
+      throw new Error(read.problem === 'no window'
+        ? 'The program opened no window.'
+        : `The window of the program could not be photographed. (${read.problem ?? 'nothing was said'})`);
+    }
+    return await pictureIn(file, 'The window of the program came out empty.');
+  } finally {
+    await rm(room, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }).catch(() => undefined);
+  }
+}
+
+/** Reads a picture that was taken to a file, and makes sure there is one. */
+async function pictureIn(file: string, missing: string): Promise<Picture> {
+  const png = await readFile(file).catch(() => Buffer.alloc(0));
+  if (png.subarray(0, 8).toString('hex') !== PNG_SIGNATURE) {
+    throw new Error(missing);
+  }
+  return { mime: 'image/png', base64: png.toString('base64') };
+}
+
+/**
+ * Asks Windows for the window of a program, by the number of the process that started it
+ * and of everything that process started, and photographs it. It writes one line saying
+ * how it went.
+ */
+const WINDOW_SCRIPT = [
+  '$ErrorActionPreference = \'Stop\'',
+  'Add-Type -AssemblyName System.Drawing',
+  'Add-Type @"',
+  'using System;',
+  'using System.Collections.Generic;',
+  'using System.Runtime.InteropServices;',
+  'public class BrainWindow {',
+  '  public delegate bool Visitor(IntPtr handle, IntPtr param);',
+  '  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }',
+  '  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();',
+  '  [DllImport("user32.dll")] public static extern bool EnumWindows(Visitor visit, IntPtr param);',
+  '  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr handle);',
+  '  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr handle, out uint process);',
+  '  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr handle, out RECT rect);',
+  '  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr handle);',
+  '  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr handle, IntPtr target, uint flags);',
+  '  public static List<IntPtr> Of(HashSet<uint> processes) {',
+  '    List<IntPtr> found = new List<IntPtr>();',
+  '    EnumWindows(delegate(IntPtr handle, IntPtr param) {',
+  '      uint process;',
+  '      GetWindowThreadProcessId(handle, out process);',
+  '      if (processes.Contains(process) && IsWindowVisible(handle)) { found.Add(handle); }',
+  '      return true;',
+  '    }, IntPtr.Zero);',
+  '    return found;',
+  '  }',
+  '}',
+  '"@',
+  '[BrainWindow]::SetProcessDPIAware() | Out-Null',
+  '$root = [uint32]$env:BRAIN_WINDOW_ROOT',
+  '$out = $env:BRAIN_WINDOW_OUT',
+  '$settle = [int]$env:BRAIN_WINDOW_SETTLE',
+  '# Everything the program started, found afresh each time, since a window can come from a process that starts late.',
+  'function Family([uint32]$root) {',
+  '  $family = New-Object \'System.Collections.Generic.HashSet[uint32]\'',
+  '  $queue = New-Object \'System.Collections.Generic.Queue[uint32]\'',
+  '  $queue.Enqueue($root)',
+  '  $byParent = @{}',
+  '  foreach ($one in (Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId)) {',
+  '    $key = [uint32]$one.ParentProcessId',
+  '    if (-not $byParent.ContainsKey($key)) { $byParent[$key] = @() }',
+  '    $byParent[$key] += [uint32]$one.ProcessId',
+  '  }',
+  '  while ($queue.Count -gt 0) {',
+  '    $id = $queue.Dequeue()',
+  '    if ($family.Add($id)) { foreach ($kid in $byParent[$id]) { $queue.Enqueue($kid) } }',
+  '  }',
+  '  return $family',
+  '}',
+  '$deadline = (Get-Date).AddMilliseconds(' + WINDOW_TIMEOUT_MS + ')',
+  '$window = [IntPtr]::Zero',
+  'while ($window -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) {',
+  '  foreach ($handle in [BrainWindow]::Of((Family $root))) {',
+  '    $rect = New-Object BrainWindow+RECT',
+  '    [BrainWindow]::GetWindowRect($handle, [ref]$rect) | Out-Null',
+  '    if (($rect.Right - $rect.Left) -ge 250 -and ($rect.Bottom - $rect.Top) -ge 150) { $window = $handle; break }',
+  '  }',
+  '  if ($window -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 400 }',
+  '}',
+  'if ($window -eq [IntPtr]::Zero) { Write-Output \'{"ok":false,"problem":"no window"}\'; exit 0 }',
+  'Start-Sleep -Milliseconds $settle',
+  '[BrainWindow]::SetForegroundWindow($window) | Out-Null',
+  'Start-Sleep -Milliseconds 500',
+  '$rect = New-Object BrainWindow+RECT',
+  '[BrainWindow]::GetWindowRect($window, [ref]$rect) | Out-Null',
+  '$width = $rect.Right - $rect.Left',
+  '$height = $rect.Bottom - $rect.Top',
+  '$bitmap = New-Object System.Drawing.Bitmap $width, $height',
+  '$graphics = [System.Drawing.Graphics]::FromImage($bitmap)',
+  '# The window is asked to draw itself, which works even when it is behind another. If it cannot, its place on screen is copied.',
+  '$target = $graphics.GetHdc()',
+  '$printed = [BrainWindow]::PrintWindow($window, $target, 2)',
+  '$graphics.ReleaseHdc($target)',
+  'if (-not $printed) { $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size) }',
+  '$bitmap.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)',
+  '$graphics.Dispose()',
+  '$bitmap.Dispose()',
+  'Write-Output \'{"ok":true}\'',
+].join('\n');
+
+/** Waits for a process to finish, but not for ever, and not past the learner's patience. */
+function finished(child: ChildProcess, signal: AbortSignal, tooLong: string, limitMs = CAPTURE_TIMEOUT_MS): Promise<void> {
   return new Promise((resolve, reject) => {
     const stop = (): void => {
       child.kill();
@@ -224,8 +372,8 @@ function finished(child: ChildProcess, signal: AbortSignal): Promise<void> {
     }
     const timer = setTimeout(() => {
       stop();
-      reject(new Error('The browser took too long to take a picture.'));
-    }, CAPTURE_TIMEOUT_MS);
+      reject(new Error(tooLong));
+    }, limitMs);
     signal.addEventListener('abort', stop, { once: true });
     child.once('error', (error) => {
       clearTimeout(timer);
@@ -273,7 +421,7 @@ export class PageLook {
       ? await capture(request.address, request.browser, signal)
       : await this.ofFile(request as LookRequest & { page: string }, signal);
     this.last = { stamp: request.stamp, name };
-    return { ...picture, name };
+    return { ...picture, name, of: 'page' };
   }
 
   /** Forgets the last picture, so that the next look takes one whether or not the page changed. */

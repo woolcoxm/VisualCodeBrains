@@ -22,14 +22,18 @@ export function freshState(): HighlightState {
   return { blockComment: false, embedded: 'none', htmlComment: false };
 }
 
+/** The languages of files that are colored like C, Java and JavaScript: braces, and keywords set apart by spaces. */
+const CLIKE_FILES = /\.(?:[cm]?[jt]sx?|json|jsonc|java|kt|kts|cs|c|cc|cpp|cxx|h|hh|hpp|hxx|inl|ipp|tpp|m|mm|go|rs|php|swift|scala|dart|zig|d|nim|v|sol|groovy|css|scss|less|glsl|ino)$/i;
+
+/** How a file is colored. Chosen by its ending, whatever the case of the letters in it. */
 export function langFor(file: string): Lang {
-  if (/\.(?:py|pyi)$/.test(file)) {
+  if (/\.(?:py|pyi|pyw)$/i.test(file)) {
     return 'python';
   }
-  if (/\.(?:html?|xhtml|vue|svelte)$/.test(file)) {
+  if (/\.(?:html?|xhtml|vue|svelte|svg|xml)$/i.test(file)) {
     return 'html';
   }
-  if (/\.(?:[cm]?[jt]sx?|json|java|kt|kts|cs|c|cpp|h|hpp|go|rs|php|swift|scala|dart|css|scss|less)$/.test(file)) {
+  if (CLIKE_FILES.test(file)) {
     return 'clike';
   }
   return 'plain';
@@ -41,13 +45,29 @@ export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => ENTITIES[ch]);
 }
 
+/**
+ * The words every language colors as keywords. They are kept in one set, since the
+ * highlighter only needs to know that a word is a keyword, not which language says so.
+ */
 const CLIKE_KEYWORDS = new Set(('const let var function return if else for while do of in new class extends this true false null undefined ' +
-  'typeof instanceof break continue switch case default try catch finally throw async await yield import export from as static void delete').split(' '));
+  'typeof instanceof break continue switch case default try catch finally throw async await yield import export from as static void delete ' +
+  // C and C++
+  'int char float double bool long short unsigned signed struct enum union namespace template typename virtual override ' +
+  'public private protected constexpr auto operator friend inline extern register volatile sizeof goto using ' +
+  // Rust
+  'fn mut impl pub use crate mod trait ref move where dyn match loop unsafe self Self type ' +
+  // Go
+  'package defer go chan func range select interface ' +
+  // Swift and Kotlin
+  'protocol optional required guard fallthrough lazy weak unowned val fun when object companion data sealed constructor init vararg suspend infix ' +
+  // Zig
+  'comptime export align linksection callconv noinline errdefer unreachable').split(' '));
 const PYTHON_KEYWORDS = new Set(('def return if elif else for while in not and or is None True False import from as with class ' +
   'try except finally raise lambda pass break continue global nonlocal yield async await del assert').split(' '));
 
 const IDENTIFIER = /[A-Za-z_$][\w$]*/y;
-const NUMBER = /\d+(?:\.\d+)?/y;
+/** A number as languages write them: in decimal, hexadecimal, binary or octal, with digits grouped by underscores, with a fraction or a power of ten, and with a letter or two at its end that says its kind (`ull`, `_u8`, `_i64`). */
+const NUMBER = /0[xXbBoO][\da-fA-F](?:[\da-fA-F_]*[\da-fA-F])?(?:_?[uUiI](?:8|16|32|64|128|size))?|\d[\d_]*(?:\.[\d_]*)?(?:[eE][+-]?\d+)?(?:[uUlLfF]{1,3}|_?[uUiI](?:8|16|32|64|128|size)|[fF](?:32|64))?/y;
 const SPACE_OR_PUNCTUATION = /\s+|[^\sA-Za-z_$\d]+/y;
 const TAG_NAME_CHARACTER = /[a-zA-Z0-9-]/;
 const WORD = /[a-zA-Z0-9_:-]/;

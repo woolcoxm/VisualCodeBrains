@@ -9,8 +9,12 @@ import { sampleLesson } from './instructor/sampleLesson';
 import { ModelConfig } from './instructor/settings';
 import { sentPicture, Teacher } from './instructor/teacher';
 import type { LessonState } from './instructor/teacher';
-import { choosePage, findBrowser, PageLook, stampOf } from './instructor/vision';
+import { choosePage, captureScreen, findBrowser, PageLook, stampOf } from './instructor/vision';
 import type { ShownPicture } from './instructor/vision';
+import { Runner } from './instructor/runner';
+import type { RunResult } from './instructor/runner';
+import { stripAnsi } from './instructor/screen';
+import { describeTools, terminalName } from './instructor/toolchain';
 import { WorkspaceReader } from './instructor/workspace';
 
 /** Everything the running extension is made of. */
@@ -18,6 +22,8 @@ export interface Instructor {
   brain: Brain;
   teacher: Teacher;
   chat: ChatView;
+  /** Builds and runs the learner's program, to look at it. */
+  runner: Runner;
 }
 
 /** How long to wait after the learner stops typing before the instructor looks at the work. */
@@ -46,8 +52,9 @@ export function activate(context: vscode.ExtensionContext): Instructor {
   const work = new WorkspaceReader();
   const config = new ModelConfig(context.secrets);
 
-  // The instructor's eyes: the learner's page, opened in a browser on this computer and
-  // photographed. Only the page is ever opened, and a problem is said once, not on every look.
+  // The instructor's eyes: the learner's program when it has just been run, and their page,
+  // opened in a browser on this computer and photographed. Only those are ever opened, and
+  // a problem is said once, not on every look.
   const pageLook = new PageLook();
   const said = new Set<string>();
   const complain = (about: string, text: string): void => {
@@ -56,21 +63,44 @@ export function activate(context: vscode.ExtensionContext): Instructor {
       chat.note(text);
     }
   };
-  const look = async (snapshot: Snapshot, signal: AbortSignal): Promise<ShownPicture | undefined> => {
+  const look = async (snapshot: Snapshot, signal: AbortSignal, run?: RunResult): Promise<ShownPicture[]> => {
     const settings = vscode.workspace.getConfiguration();
     if (!settings.get<boolean>('brain.vision', true)) {
-      return undefined;
+      return [];
+    }
+    const pictures: ShownPicture[] = [];
+    if (run?.window) {
+      pictures.push({ ...run.window, name: 'the window your program opened', of: 'window' });
+    }
+    const browser = (): string | undefined => {
+      const found = findBrowser(settings.get<string>('brain.browserPath', ''));
+      if (!found) {
+        complain('browser', 'Brain found no browser to take pictures with, so the instructor goes by your code and what your program printed. Edge or Chrome is needed, or the setting `brain.browserPath` pointing at one.');
+      }
+      return found;
+    };
+    if (run?.screen) {
+      const found = browser();
+      if (found) {
+        try {
+          pictures.push({ ...(await captureScreen(run.screen, found, signal)), name: 'the screen your program drew', of: 'screen' });
+        } catch (error) {
+          if (signal.aborted) {
+            return pictures;
+          }
+          complain('picture', `Brain could not take a picture of your program's screen, so the instructor reads it as text. (${error instanceof Error ? error.message : String(error)})`);
+        }
+      }
     }
     const address = settings.get<string>('brain.pageAddress', '').trim();
     const open = snapshot.files.find((file) => file.open)?.path;
     const page = choosePage([...snapshot.files.map((file) => file.path), ...snapshot.omitted], open);
     if (!address && !page) {
-      return undefined; // nothing has been made yet that a browser could show
+      return pictures; // there is no page to open
     }
-    const browser = findBrowser(settings.get<string>('brain.browserPath', ''));
-    if (!browser) {
-      complain('browser', 'Brain found no browser to open your page with, so the instructor goes by your code alone. Edge or Chrome is needed, or the setting `brain.browserPath` pointing at one.');
-      return undefined;
+    const found = browser();
+    if (!found) {
+      return pictures;
     }
     if (address) {
       // A page that is not being served would come out as the browser's own error page.
@@ -78,30 +108,40 @@ export function activate(context: vscode.ExtensionContext): Instructor {
         .then((response) => response.ok, () => false);
       if (!reachable) {
         complain('address', `Brain could not open ${address}, so the instructor goes by your code alone. Is the server that shows your page running?`);
-        return undefined;
+        return pictures;
       }
     }
     const place = address ? undefined : placeOf(page as string);
     if (!address && !place) {
-      return undefined;
+      return pictures;
     }
     try {
-      return await pageLook.take(
-        { folder: place?.folder ?? '', page: place?.file, address: address || undefined, browser, stamp: stampOf(snapshot) },
+      const taken = await pageLook.take(
+        { folder: place?.folder ?? '', page: place?.file, address: address || undefined, browser: found, stamp: stampOf(snapshot) },
         signal,
       );
+      return taken ? [...pictures, taken] : pictures;
     } catch (error) {
       if (signal.aborted) {
-        return undefined;
+        return pictures;
       }
       const reason = error instanceof Error ? error.message : String(error);
       complain('picture', `Brain could not take a picture of your page this time, so the instructor goes by your code alone. (${reason})`);
-      return undefined;
+      return pictures;
     }
   };
 
+  // Builds and runs the learner's program when they ask for a look at their work. It only
+  // builds and runs: nothing in it changes a file of theirs.
+  const projectFolder = (): string | undefined => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const learnerShell = (): string => terminalName(vscode.workspace.getConfiguration('terminal.integrated')
+    .get<string>(`defaultProfile.${process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'osx' : 'linux'}`));
+  const runner = new Runner(projectFolder, learnerShell);
+  let toolsKnown: Promise<string[]> | undefined;
+  const tools = (): Promise<string[]> => (toolsKnown ??= describeTools(learnerShell()));
+
   // The instructor itself. It is given ways out, and none of them can write: asking the
-  // model, reading the work, photographing the page, and pinning hints.
+  // model, reading the work, running the program, photographing it, and pinning hints.
   const teacher = new Teacher({
     ask: async (messages, onText, signal, onThinking) => {
       const settings = await config.read();
@@ -116,6 +156,20 @@ export function activate(context: vscode.ExtensionContext): Instructor {
     },
     snapshot: () => work.snapshot(),
     look,
+    run: async (spec, signal) => {
+      if (!vscode.workspace.getConfiguration().get<boolean>('brain.runOnCheck', true)) {
+        return undefined;
+      }
+      try {
+        return await runner.run(spec, signal);
+      } catch (error) {
+        if (signal.aborted) {
+          return undefined;
+        }
+        return { steps: [], problem: `Your program could not be run: ${error instanceof Error ? error.message : String(error)}` };
+      }
+    },
+    tools,
     pin: (hints) => brain.pin({ title: 'Lesson', hints }),
     onScreen: () => brain.onScreen(),
     chat,
@@ -130,6 +184,8 @@ export function activate(context: vscode.ExtensionContext): Instructor {
 
   const autoLooks = (): boolean => vscode.workspace.getConfiguration().get<boolean>('brain.autoReview', true);
   const idleText = (): string => (autoLooks() ? 'Watching for your edits' : 'Paused: ask for a look when you want one');
+  /** What each command the learner runs is printing, read from its first character. */
+  const printing = new Map<vscode.TerminalShellExecution, Promise<string>>();
 
   // After an edit the instructor waits for the learner to stop typing, then looks once.
   let lookTimer: NodeJS.Timeout | undefined;
@@ -239,17 +295,30 @@ export function activate(context: vscode.ExtensionContext): Instructor {
         lookSoon();
       }
     }),
+    vscode.window.onDidStartTerminalShellExecution((event) => {
+      // Reading starts the moment a command starts: a terminal only gives what was printed
+      // after it was asked, so a long program would come out empty if it were read at its end.
+      printing.set(event.execution, (async () => {
+        let text = '';
+        for await (const piece of event.execution.read()) {
+          text += piece;
+        }
+        return stripAnsi(text);
+      })());
+    }),
     vscode.window.onDidEndTerminalShellExecution((event) => {
+      // A run Brain made itself is looked at by Brain: it must not set off a second look.
+      if (event.terminal === runner.own) {
+        return;
+      }
       const command = event.execution.commandLine.value.trim();
+      const printed = printing.get(event.execution) ?? Promise.resolve('');
+      printing.delete(event.execution);
       if (!command) {
         return;
       }
       void (async () => {
-        let output = '';
-        for await (const piece of event.execution.read()) {
-          output += piece;
-        }
-        work.noteTerminal({ command, output: output.slice(-MAX_OUTPUT_CHARS), exitCode: event.exitCode });
+        work.noteTerminal({ command, output: (await printed).slice(-MAX_OUTPUT_CHARS), exitCode: event.exitCode });
         if (autoLooks()) {
           await teacher.reviewAutomatically(
             `The learner ran \`${command}\` in the terminal. What it printed is under <terminal>. Start from what it says: if it failed, ask what the message points at before explaining it.`,
@@ -257,9 +326,10 @@ export function activate(context: vscode.ExtensionContext): Instructor {
         }
       })();
     }),
+    runner,
   );
 
-  return { brain, teacher, chat };
+  return { brain, teacher, chat, runner };
 }
 
 export function deactivate(): void {

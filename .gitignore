@@ -7,3 +7,5 @@ build/
 # Files the sample lesson asks the learner to create.
 todos.json
 todos.html
+# The plan the coding agent keeps while it works.
+.zcode/
