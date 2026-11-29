@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
-import * as path from 'node:path';
 
 /**
  * What there is on the learner's computer to build and run their work with. The instructor
@@ -132,33 +131,35 @@ export async function msvcEnvironment(machine: Machine = {}): Promise<string | u
 
 async function findMsvc(env: NodeJS.ProcessEnv, ask: (command: string) => Promise<string>, exists: (file: string) => boolean, list: (folder: string) => string[]): Promise<Msvc | undefined> {
   // The installer's own question book says where Visual Studio is, when it is there.
-  const vswhere = env['ProgramFiles(x86)'] && path.join(env['ProgramFiles(x86)'], 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
+  const vswhere = env['ProgramFiles(x86)'] && windowsPath(env['ProgramFiles(x86)'], 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
   let install = vswhere && exists(vswhere)
     ? (await ask(`"${vswhere}" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`)).split(/\r?\n/)[0]?.trim()
     : '';
   if (!install && env['ProgramFiles(x86)']) {
     // Without vswhere, look where it is always put.
-    const root = path.join(env['ProgramFiles(x86)'], 'Microsoft Visual Studio');
+    const root = windowsPath(env['ProgramFiles(x86)'], 'Microsoft Visual Studio');
     for (const year of list(root)) {
-      for (const edition of list(path.join(root, year))) {
-        if (exists(path.join(root, year, edition, 'VC', 'Auxiliary', 'Build', 'vcvars64.bat'))) {
-          install = path.join(root, year, edition);
+      for (const edition of list(windowsPath(root, year))) {
+        if (exists(windowsPath(root, year, edition, 'VC', 'Auxiliary', 'Build', 'vcvars64.bat'))) {
+          install = windowsPath(root, year, edition);
         }
       }
     }
   }
-  if (!install || !exists(path.join(install, 'VC', 'Auxiliary', 'Build', 'vcvars64.bat'))) {
+  if (!install || !exists(windowsPath(install, 'VC', 'Auxiliary', 'Build', 'vcvars64.bat'))) {
     return undefined;
   }
-  const tools = path.join(install, 'VC', 'Tools', 'MSVC');
+  const tools = windowsPath(install, 'VC', 'Tools', 'MSVC');
   const newest = list(tools).filter((name) => /^\d+\.\d+/.test(name)).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0];
-  if (!newest || !exists(path.join(tools, newest, 'bin', 'Hostx64', 'x64', 'cl.exe'))) {
+  if (!newest || !exists(windowsPath(tools, newest, 'bin', 'Hostx64', 'x64', 'cl.exe'))) {
     return undefined;
   }
   // The folder is numbered 14.xx for the toolset; the compiler calls itself 19.xx.
   const version = newest.replace(/^14\.(\d+).*/, '19.$1');
-  const edition = `${path.basename(install)} ${path.basename(path.dirname(install))}`;
-  const vars = path.join(install, 'VC', 'Auxiliary', 'Build', 'vcvars64.bat');
+  // The last two folders of the installation say which edition it is: "2022", then "BuildTools" or "Community".
+  const folders = install.split('\\');
+  const edition = `${folders[folders.length - 1]} ${folders[folders.length - 2]}`;
+  const vars = windowsPath(install, 'VC', 'Auxiliary', 'Build', 'vcvars64.bat');
   return {
     version,
     edition,
@@ -166,6 +167,11 @@ async function findMsvc(env: NodeJS.ProcessEnv, ask: (command: string) => Promis
     prefixPowerShell: `cmd /c 'call "${vars}" >nul &&'`,
     prefixCmd: `call "${vars}" >nul &&`,
   };
+}
+
+/** A path on Windows, whichever system is asking about it: the usual way of joining would use this system's own separator. */
+function windowsPath(...parts: string[]): string {
+  return parts.join(String.fromCharCode(92));
 }
 
 function safeReaddir(folder: string): string[] {
