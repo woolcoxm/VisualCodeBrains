@@ -157,7 +157,7 @@
   },
   "scripts": {
     "compile": "tsc -p tsconfig.json && tsc -p tsconfig.webview.json",
-    "test": "npm run compile && node --test out/test",
+    "test": "npm run compile && node --test \"out/test/*.test.js\"",
     "preview": "npm run compile && node ./out/tools/buildPreview.js",
     "try": "npm run compile && node ./out/tools/tryModel.js",
     "smoke": "npm run compile && node ./out/tools/smoke.js",
