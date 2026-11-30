@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { resolveLesson, resolveSpot } from '../src/contract/resolve';
-import type { HintSpec, Lesson } from '../src/contract/types';
+import type { HintSpec, Lesson, SpotRef } from '../src/contract/types';
 
 const LINES = [
   'const fs = require("fs");',
@@ -157,4 +157,30 @@ test('arrows that point outside the hint are dropped', () => {
     hints: [{ ...spec('arrows', 'return text;'), arrows: [{ from: 0, to: 1 }, { from: 0, to: 0 }] }],
   };
   assert.deepEqual(resolveLesson(lesson, () => LINES).hints[0].arrows, []);
+});
+
+test('the words of a hint about one line carry the number of the line it hangs on, and follow it as lines are added', () => {
+  const read = (file: string): string[] | undefined => (file === 'a.js' ? LINES : undefined);
+  const hint: HintSpec = {
+    id: 'keys',
+    kind: 'task',
+    title: 'Arrow-key checks above line 59',
+    body: 'On four new lines above line 59, inside the loop, indented 8 spaces, add the arrow-key checks.',
+    spots: [{ file: 'a.js', text: 'let value = load();', where: 'above', say: 'Above line 59' }],
+  };
+  const [resolved] = resolveLesson({ title: 'Lesson', hints: [hint] }, read).hints;
+  assert.equal(resolved?.pin.line, 8, 'the line the pin hangs on');
+  assert.equal(resolved?.title, 'Arrow-key checks above line 8');
+  assert.equal(resolved?.body, 'On four new lines above line 8, inside the loop, indented 8 spaces, add the arrow-key checks.');
+  assert.equal(resolved?.pin.say, 'Above line 8');
+  // Two lines added above, and the words follow the pin.
+  const later = resolveLesson({ title: 'Lesson', hints: [hint] }, (file) => (file === 'a.js' ? ['', '// added', ...LINES] : undefined)).hints[0];
+  assert.equal(later?.pin.line, 10);
+  assert.match(later?.body ?? '', /above line 10, inside the loop/);
+  // A range, or several numbers, are about several lines, and are left as they are.
+  const several: HintSpec = { ...spec('several', 'return text;'), body: 'Delete lines 3 through 6, then look at line 8.' };
+  assert.equal(resolveLesson({ title: 'Lesson', hints: [several] }, read).hints[0]?.body, several.body);
+  // So are the words of a hint with more than one place.
+  const twoPlaces: HintSpec = { ...hint, spots: [hint.spots[0] as SpotRef, { file: 'a.js', text: 'return text;' }] };
+  assert.equal(resolveLesson({ title: 'Lesson', hints: [twoPlaces] }, read).hints[0]?.body, hint.body);
 });

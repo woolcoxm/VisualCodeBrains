@@ -27,6 +27,8 @@ export interface Reply {
   warnings: string[];
   /** Whether the reply ended with the block at all, read or not. Without it there is nothing to mark. */
   hadBlock: boolean;
+  /** Files the instructor asked to see whole before it answers, when it asked. */
+  show?: string[];
 }
 
 /** The most commands a run may have, and the longest each may be. */
@@ -66,6 +68,19 @@ export function commandProblem(command: string): string | undefined {
     [/>{1,2}\s*("?[a-z]:|~|\.\.[\\/])/i, 'it writes to a file outside the project folder'],
   ];
   return harmful.find(([pattern]) => pattern.test(text))?.[1];
+}
+
+/**
+ * A command naming a program that sits in the project's folder, written the short way
+ * (`doom.exe`), is run the way the learner's terminal needs: PowerShell will not run a
+ * program from the folder it is in unless the command says so (`.\doom.exe`). Nothing
+ * else about a command is changed. `builtHere` says whether a program by that name is in
+ * the project's folder.
+ */
+export function commandForTerminal(command: string, profile: string | undefined, builtHere: (name: string) => boolean): string {
+  const text = command.trim();
+  const short = /^([A-Za-z0-9_.-]+\.(exe|bat|cmd))(?=\s|$)/.exec(text);
+  return short && builtHere(short[1]) && /powershell|pwsh/i.test(profile ?? '') ? text.replace(short[1], `.\\${short[1]}`) : command;
 }
 
 /** Reads the run description out of the block, leaving out anything that cannot be run. */
@@ -150,10 +165,14 @@ export function parseReply(raw: string, firstHintId = 1): Reply {
     warnings.push(`The hints block could not be read as JSON: ${last.json.slice(0, 200)}`);
     return { text, hints: [], warnings, hadBlock: true };
   }
+  const show = askedFor((parsed as { show?: unknown }).show);
   const list = (parsed as { hints?: unknown }).hints;
   if (!Array.isArray(list)) {
-    warnings.push('The hints block has no list of hints.');
-    return { text, hints: [], warnings, hadBlock: true };
+    // A block that only asks to see some files has no hints, and needs none.
+    if (show.length === 0) {
+      warnings.push('The hints block has no list of hints.');
+    }
+    return { text, hints: [], warnings, hadBlock: true, ...(show.length > 0 ? { show } : {}) };
   }
   const hints: HintSpec[] = [];
   for (const item of list) {
@@ -165,7 +184,26 @@ export function parseReply(raw: string, firstHintId = 1): Reply {
   // The run belongs at the top of the block, beside the hints. A model sometimes puts it inside one of the hints, and it means the same.
   const run = (parsed as { run?: unknown }).run
     ?? list.map((item) => (typeof item === 'object' && item !== null ? (item as { run?: unknown }).run : undefined)).find((value) => value !== undefined);
-  return { text, hints, run: toRun(run, warnings), plan: readPlan((parsed as { plan?: unknown }).plan), warnings, hadBlock: true };
+  return {
+    text,
+    hints,
+    run: toRun(run, warnings),
+    plan: readPlan((parsed as { plan?: unknown }).plan),
+    warnings,
+    hadBlock: true,
+    ...(show.length > 0 ? { show } : {}),
+  };
+}
+
+/** The files a reply asks to see, as paths from the root of the project: at most a handful, since each is shown whole. */
+function askedFor(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.flatMap((item) => {
+    const path = typeof item === 'string' ? item.trim().replace(/\\/g, '/').replace(/^\.\//, '') : '';
+    return path && !path.startsWith('/') && !path.includes('..') ? [path] : [];
+  }).slice(0, 8);
 }
 
 function toHint(item: unknown, id: string, warnings: string[]): HintSpec | undefined {
@@ -268,4 +306,47 @@ function balancedObject(text: string, from: number): { json: string; end: number
 /** A string with something in it, or nothing. */
 function words(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+/** The heading of the part of a step that says what each new thing means, as an instructor writes it. */
+const EXPLANATIONS = /(?:^|\n)[ \t]*(?:#{1,6}[ \t]+|\*\*)?what each new thing means(?:\*\*)?:?[ \t]*(?=\r?\n|$)/i;
+/** The heading of any other part of a step, which is where the explanations end. */
+const OTHER_PART = /(?:^|\n)[ \t]*(?:#{1,6}[ \t]+|\*\*)(?:why|how to check it|what to do|next step)\b/i;
+const HOW_TO_CHECK = /(?:^|\n)[ \t]*(?:#{1,6}[ \t]+|\*\*)how to check it\b/i;
+
+/** The part of a reply that says what each new thing means, heading and all; nothing when there is none with anything under it. */
+export function explanationsIn(text: string): string | undefined {
+  const at = EXPLANATIONS.exec(text);
+  if (!at) {
+    return undefined;
+  }
+  const after = text.slice(at.index + at[0].length);
+  const next = OTHER_PART.exec(after);
+  const body = (next ? after.slice(0, next.index) : after).trim();
+  return body ? `${at[0].trim()}\n${body}` : undefined;
+}
+
+/**
+ * Whether a step that has lines to type says nothing about them: the part that explains
+ * each new thing is missing, or is a heading with nothing under it. To a beginner, that
+ * part is the step.
+ */
+export function explanationsMissing(text: string): boolean {
+  return /```|\btype:/i.test(text) && explanationsIn(text) === undefined;
+}
+
+/** What is asked for when a step came without its explanations. */
+export const EXPLANATIONS_ONLY = 'Your step has lines to type, but its part "What each new thing means" is empty. Send that part now, and nothing else: the line **What each new thing means**, and under it, in order, one sentence for every word, symbol and line of the step that is new to the lesson. No brain block.';
+
+/** The reply with the part that was missing put where it belongs: in place of its empty heading, before "How to check it", or at the end. */
+export function withExplanations(text: string, part: string): string {
+  const whole = part.trim();
+  const at = EXPLANATIONS.exec(text);
+  if (at) {
+    const after = text.slice(at.index + at[0].length);
+    const next = OTHER_PART.exec(after);
+    return `${text.slice(0, at.index)}\n${whole}\n${next ? after.slice(next.index) : ''}`;
+  }
+  const check = HOW_TO_CHECK.exec(text);
+  return check ? `${text.slice(0, check.index)}\n${whole}\n${text.slice(check.index)}` : `${text.trimEnd()}\n\n${whole}\n`;
 }

@@ -20,8 +20,8 @@ import { firstRequestLooksRight, MOCK_MODEL, mockReply } from '../support/mockLe
  *
  * With BRAIN_DEMO=1 it does not check anything: it runs a whole scripted lesson
  * (demo/run.ts) against the model named in the environment, for taking pictures of.
- * A lesson can also be continued: with BRAIN_CONTINUE_FILE naming the learner's file and
- * BRAIN_CONTINUE saying what the learner opens with, the lesson starts from that file.
+ * With BRAIN_PROJECT_DIR naming a folder and BRAIN_CONTINUE=1, the lesson goes on from
+ * where an earlier run left it, in that folder.
  *
  * The exit code is 1 when anything failed or the run never finished.
  */
@@ -33,10 +33,19 @@ const INSTALLED = process.env.BRAIN_INSTALLED === '1';
 const DEMO = process.env.BRAIN_DEMO === '1';
 const project = path.join(__dirname, '..', '..');
 const resultFile = path.join(project, 'build', DEMO ? 'demo-result.txt' : 'smoke-result.txt');
-const scratch = path.join(os.tmpdir(), `brain-smoke-${process.pid}`);
+/**
+ * With BRAIN_PROJECT_DIR naming a folder, the learner's project lives there for good, and VS Code's
+ * own state for the run lives beside it: a lesson can then be picked up where it stood
+ * (BRAIN_CONTINUE=1 in demo/run.ts), over many runs. Without it, everything is made in a
+ * temporary place and thrown away at the end.
+ */
+const PROJECT_DIR = process.env.BRAIN_PROJECT_DIR ? path.resolve(process.env.BRAIN_PROJECT_DIR) : undefined;
+// VS Code's own state for a project that lives on sits in the temporary folder, under a fixed name, so that it is found again next time.
+const scratch = PROJECT_DIR ? path.join(os.tmpdir(), 'brain-project-vscode') : path.join(os.tmpdir(), `brain-smoke-${process.pid}`);
 /** With BRAIN_HOLD_SECONDS set, the window stays open on a known picture for that long at the end. */
 const HOLD_MS = Number(process.env.BRAIN_HOLD_SECONDS ?? 0) * 1000;
-const TIMEOUT_MS = DEMO ? 3_600_000 : (LIVE ? 420_000 : 120_000) + HOLD_MS;
+/** A lesson for a big project can run for hours, in stretches. The plain check builds and starts programs, so it has four minutes. */
+const TIMEOUT_MS = DEMO ? 4 * 3_600_000 : (LIVE ? 420_000 : 240_000) + HOLD_MS;
 
 function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -74,15 +83,12 @@ async function main(): Promise<void> {
   rmSync(resultFile, { force: true });
 
   // A learner's project: the sample program on its own, so that what happens is about it and
-  // nothing else. The scripted lesson starts from an empty folder, as a new project would.
-  const learner = path.join(scratch, DEMO ? 'snake-game' : 'project');
+  // nothing else. The scripted lesson starts from an empty folder, as a new project would,
+  // or from the folder it lives in for good.
+  const learner = PROJECT_DIR ?? path.join(scratch, DEMO ? 'snake-game' : 'project');
   mkdirSync(path.join(learner, 'sample'), { recursive: true });
   if (!DEMO) {
     copyFileSync(path.join(project, 'sample', 'todo.js'), path.join(learner, 'sample', 'todo.js'));
-  }
-  // To continue a lesson, the learner starts with the file it ended with.
-  if (DEMO && process.env.BRAIN_CONTINUE_FILE) {
-    copyFileSync(process.env.BRAIN_CONTINUE_FILE, path.join(learner, path.basename(process.env.BRAIN_CONTINUE_FILE)));
   }
 
   // The extension reads the model's address from the environment first, and hands it down to VS Code.
@@ -173,13 +179,18 @@ async function main(): Promise<void> {
     await mock?.close();
     console.log(result);
     if (DEMO && /^FAILED/m.test(result)) {
-      closeWindow(child); // a lesson that gave up leaves its window open
+      // The lesson closes its own window even when it gives up, and that gentle close is what makes VS Code
+      // save the lesson's state. Only a window still there half a minute later, because the lesson broke
+      // before it could close it, is closed by force.
+      await pause(30_000);
+      closeWindow(child);
     }
     if (mock) {
       console.log(standInSummary(mock));
     }
     // The window closes a moment after it writes its result; give VS Code time to let go of its files.
-    for (let attempt = 0; attempt < 20; attempt++) {
+    // A project that lives in its own folder for good is left there.
+    for (let attempt = 0; attempt < 20 && !PROJECT_DIR; attempt++) {
       try {
         rmSync(scratch, { recursive: true, force: true });
         break;

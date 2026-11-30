@@ -78,6 +78,9 @@ export async function describeTools(shell: string, machine: Machine = {}): Promi
   if (!msvc && !gpp) {
     lines.push('- C++: no compiler was found. The first step has to be installing one, in the way a beginner can follow.');
   }
+  if (windows) {
+    lines.push('- Graphics, sound and keys: no library for them was found. A program can still open a window of its own with the functions Windows provides (windows.h) and draw on it pixel by pixel, read the keys and play sounds the same way. That needs nothing installed.');
+  }
 
   const py = (await found('python')) ?? (windows ? await found('py') : undefined);
   if (py) {

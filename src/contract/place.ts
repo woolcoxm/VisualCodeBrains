@@ -103,6 +103,25 @@ export function short(title: string): string {
   return plain.length > MAX_TITLE ? `${plain.slice(0, MAX_TITLE - 1)}…` : plain;
 }
 
+/** A line spoken of by its number in what the instructor wrote: one number, or two as a range ("lines 21 to 23"). */
+const LINE_NUMBERS = /\blines?\s+(\d+)(?:\s*(?:to|through|and|[-–])\s*(\d+))?/gi;
+
+/**
+ * The words of a hint about one line, with the number of that line as it is now. An
+ * instructor says "above line 59" and hangs the hint on line 73, and the pin is the one
+ * that is right; and the learner adding lines above moves the pin while its words stand
+ * still. Only one number, used for one line, is changed: a range, or several numbers,
+ * is about several lines and is left as it is.
+ */
+export function agreeing(text: string, line: number): string {
+  const found = [...text.matchAll(LINE_NUMBERS)];
+  const one = found[0];
+  if (!one || found.some((match) => match[2] !== undefined || match[1] !== one[1])) {
+    return text;
+  }
+  return text.replace(LINE_NUMBERS, (whole) => whole.replace(one[1] as string, String(line)));
+}
+
 /** Whether a hint asks for something to be done, as against something to understand. */
 export function isToDo(hint: Pick<ResolvedHint, 'kind'>): boolean {
   return hint.kind !== 'explain' && hint.kind !== 'design';

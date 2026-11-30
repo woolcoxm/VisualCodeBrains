@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chooseFiles, diffLines, isShareable, MAX_FILE_LINES, renderChanges, renderSnapshot, renderTerminal } from '../src/instructor/context';
+import { chooseFiles, diffLines, isShareable, outlineOf, renderChanges, renderSnapshot, renderTerminal } from '../src/instructor/context';
 import type { CandidateFile } from '../src/instructor/context';
 import { textOf } from '../src/instructor/model';
 import { INSTRUCTOR_PROMPT, learnerContent, learnerMessage, renderRun, renderTools } from '../src/instructor/prompt';
@@ -40,23 +40,86 @@ test('the open file comes first, then what changed, then the rest', () => {
   assert.deepEqual(files.map((entry) => [entry.open, entry.changed]), [[true, false], [false, true], [false, false], [false, false]]);
 });
 
-test('a long file is cut, and the rest of the project is left out once the budget is spent', () => {
-  // The first file (5000 characters) always goes in; the budget then leaves room for one more small one.
+test('small files are shown whole, and the rest of the project is left out once the budget is spent', () => {
   const { files, omitted } = chooseFiles(
-    [file('huge.js', 'line\n'.repeat(1000), { open: true }), file('small.js', 'tiny'), file('other.js', 'other')],
-    5004,
+    [file('long.js', 'line\n'.repeat(1000), { open: true }), file('small.js', 'tiny'), file('other.js', 'other')],
+    10_100,
   );
   assert.equal(files.length, 2);
-  assert.equal(files[0].lines.length, MAX_FILE_LINES);
-  assert.equal(files[0].truncated, true);
-  assert.equal(files[1].path, 'small.js');
-  assert.deepEqual(omitted, ['other.js']);
+  assert.equal(files[0].lines.length, 1001, 'a thousand short lines and the empty last one fit, so the file is shown whole');
+  assert.equal(files[0].truncated, false);
+  assert.deepEqual([...files.slice(1).map((entry) => entry.path), ...omitted].sort(), ['other.js', 'small.js'], 'room for one more small one');
 });
 
-test('the first file is always shown, however big, and an empty workspace says so', () => {
+/** A small C++ file, with the kinds of line an outline is made of and the kinds it leaves out. */
+const ENGINE = [
+  '#include <windows.h>',
+  '',
+  'const int WIDTH = 640;',
+  '',
+  'class Player {',
+  'public:',
+  '  float x = 0;',
+  '  void move(float dx);',
+  '};',
+  '',
+  'void render() {',
+  '    for (int y = 0; y < 10; y++) {',
+  '        drawRow(y);',
+  '    }',
+  '}',
+  '',
+  'int main(int argc, char** argv) {',
+  '    Player player;',
+  '    render();',
+  '    return 0;',
+  '}',
+];
+/** The same with four hundred lines of calls in it, as a file grows to be. */
+const LONG_ENGINE = [...ENGINE, ...Array<string>(400).fill('    step();')].join('\n');
+
+test('an outline is the lines a file declares things on, in C++ and in Python, and not what is inside them', () => {
+  assert.deepEqual(outlineOf('engine.cpp', ENGINE).map((at) => at + 1), [1, 3, 5, 8, 11, 17]);
+  assert.deepEqual(outlineOf('game.py', ['import random', '', 'WIDTH = 640', '', 'class Player:', '    x = 0', '    def move(self, dx):', '        self.x += dx', '', 'def render():', '    pass']).map((at) => at + 1),
+    [1, 3, 5, 7, 10]);
+  assert.deepEqual(outlineOf('app.js', ['const fs = require("fs");', '', 'function load() {', '  return [];', '}', 'load();']).map((at) => at + 1), [1, 3, 6]);
+  assert.deepEqual(outlineOf('notes.txt', ['just words', 'more words', 'and more']), [], 'a file that declares nothing has no outline');
+});
+
+test('a file too big to show whole is shown as an outline with its first lines, and what is left out says how to ask for it', () => {
+  const { files } = chooseFiles([file('engine.cpp', LONG_ENGINE, { open: true })], 2000);
+  const view = files[0];
+  assert.equal(view.truncated, true);
+  assert.ok(view.at && view.at.length < (view.of ?? 0), 'only some of its lines are shown, with their numbers');
+  const shown = renderSnapshot({ files, omitted: ['readme.txt'], terminal: [], changes: [] });
+  assert.match(shown, /^--- engine\.cpp \(421 lines; open in the editor, an outline\) ---$/m);
+  assert.match(shown, /^   1\|#include <windows\.h>$/m);
+  assert.match(shown, /^  17\|int main\(int argc, char\*\* argv\) \{$/m);
+  assert.match(shown, /^      \(\.\.\. \d+ lines not shown\)$/m);
+  assert.match(shown, /Left out to stay within budget: readme\.txt\. To see one of them, end your reply with a `brain` block that asks for it: \{"show": \["readme\.txt"\]\}\)$/);
+});
+
+test('a file in hand is shown with the lines around each change, and a file asked for is shown whole whatever the budget', () => {
+  const { files } = chooseFiles([file('engine.cpp', LONG_ENGINE, { changed: true })], { budget: 2000, changedLines: new Map([['engine.cpp', [300]]]) });
+  const at = files[0].at ?? [];
+  assert.ok(at.includes(300) && at.includes(294) && at.includes(306), `the line put in, and six lines on each side of it: ${at.join(',')}`);
+  const shown = renderSnapshot({ files, omitted: [], terminal: [], changes: [] });
+  assert.match(shown, /^--- engine\.cpp \(421 lines; changed since the last reply, an outline, with the lines around the change\) ---$/m);
+  const asked = chooseFiles([file('engine.cpp', LONG_ENGINE)], { budget: 100, whole: ['engine.cpp'] });
+  assert.equal(asked.files[0].asked, true);
+  assert.equal(asked.files[0].truncated, false);
+  assert.equal(asked.files[0].lines.length, 421);
+  // A file that is not in hand and does not fit is left out whole, since an outline of it would not help.
+  const tight = chooseFiles([file('a.js', 'x'.repeat(3000), { open: true }), file('b.js', 'y'.repeat(300))], 3100);
+  assert.deepEqual(tight.files.map((entry) => entry.path), ['a.js']);
+  assert.deepEqual(tight.omitted, ['b.js']);
+});
+
+test('a lone file is always shown, as much of it as fits, and an empty workspace says so', () => {
   const { files } = chooseFiles([file('only.js', 'x'.repeat(50_000))], 10);
   assert.equal(files.length, 1);
-  assert.equal(files[0].truncated, false);
+  assert.equal(files[0].truncated, true);
+  assert.ok(files[0].lines.length > 0);
   assert.match(renderSnapshot({ files: [], omitted: [], terminal: [], changes: [] }), /no files to show/);
 });
 
@@ -72,7 +135,7 @@ test('files are listed with line numbers, so that the model can copy text from t
     '   1|const a = 1;',
     '   2|',
     '   3|// done',
-    '(Left out to stay within budget: x.js.)',
+    '(Left out to stay within budget: x.js. To see one of them, end your reply with a `brain` block that asks for it: {"show": ["x.js"]})',
   ].join('\n'));
 });
 

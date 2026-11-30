@@ -79,6 +79,46 @@ The full transcript is in [docs/lesson-matrix.md](docs/lesson-matrix.md), and th
 the learner left it after the step that made it print green characters is
 [docs/matrix.py](docs/matrix.py).
 
+## A long project: a Doom clone in C++
+
+The same lesson was then run as a whole project, with the goal **"I want to create a doom 1
+clone in c++"**. Nothing for graphics was installed on the computer, so the instructor used
+what Windows itself provides and said why. It took the instructor 154 replies across 12
+steps of its own plan, each ticked only after it had seen the step work in the running
+program: a window, a room in perspective, movement, a map with walls the player cannot walk
+through, the map's walls drawn one screen column at a time by casting a ray for each, an
+enemy, shooting, a crosshair and a health display. The learner, who knew no programming
+words at all, asked questions, asked for changes and wandered off along the way, and the
+goal was still in sight after every one of them.
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/07-doom-the-last-step.png" alt="VS Code with the Brain panel on the left showing 'Your project, Step 12 of 12: Add a second enemy' and two cards for the last changes; the learner's C++ file in the middle with line 57 marked 'Fix this: Delete the enemy2 block inside the loop' and its note open under it, and line 68 marked 'Add a new line above this one: enemy2 block after the loop'" width="100%"></td>
+    <td width="50%" valign="top"><img src="docs/08-doom-the-game.png" alt="The game's own window, titled DOOM Clone: a black ceiling, a gray floor, the horizon line with a gray wall band, a wall block on the left, the enemy as a white square with two black eyes under the red crosshair, and the health display in the bottom-left corner" width="100%"></td>
+  </tr>
+  <tr>
+    <td valign="top"><b>The last step.</b> The learner had just said "i think the game is good enough now. can you wrap it up and tell me how to play it?" The instructor closed the project, fixed one thing it had noticed (the second enemy was drawn inside the wall loop), wrote out how to play, and said what was not in yet. Every step of the plan is ticked at the top of the panel.</td>
+    <td valign="top"><b>The game, as the learner left it.</b> 161 lines of C++ in one file, built with the compiler on the computer. It was photographed at each check; one reply began: "The horizon line is now drawn across the whole view, as the picture shows… The arrow-key checks are in the wrong place: lines 66–69 sit <b>before</b> the <code>while (true)</code> loop on line 71, so they run once at startup, before any key can be pressed."</td>
+  </tr>
+</table>
+
+**Questions, in a beginner's words, at any step.** "what does #include do again?", "how do i
+save the file", "sorry what is a header file? you keep saying that": each was answered in
+plain words and the step went on. Asked "actually can we do a website instead", the
+instructor said what that would mean ("a different project… every line you have written
+would have to be rewritten"), and asked: "Do you want to change the goal to a browser
+version, or do you want to keep going with the C++ game? Tell me which, and I will set the
+next step to match."
+
+**Changes that stuck.** "make the window bigger please", "i dont like grey ceilings. can the
+ceiling be black?", "can there be a crosshair in the middle of the screen": each became the
+next step and stayed true for the rest of the project, and the instructor wrote each one
+down the moment it was asked.
+
+The whole transcript, with an account of everything that went wrong and what was done about
+it, is in [docs/doom-lesson.md](docs/doom-lesson.md); the program is
+[docs/doom-main.cpp](docs/doom-main.cpp).
+
 ## How it teaches
 
 - **One step at a time.** Each step adds one new idea and at most a few lines. The steps of
@@ -99,6 +139,20 @@ the learner left it after the step that made it print green characters is
 - **It will not write the program.** Not in your files, and not in the chat, however nicely
   you ask. It names things, such as files, functions and commands, and shows the shape of
   syntax that is new. The one exception is the last hint, which you ask for yourself.
+- **The goal is never lost.** With every reply, the instructor is told what you are
+  building, the steps it laid out, and what you asked for along the way. Each thing you ask
+  for (a colour, a name, a size, a feature) is written down the moment you ask, and holds
+  for the rest of the project, even when it cannot be done until later. A plan may have up
+  to 80 steps.
+- **You can ask, change your mind, or wander at any step.** The instructor answers a
+  question in plain words and carries on; makes a change its next step; and if a request
+  would take the project away from what you asked for, says so and asks.
+- **A step about a file that is closed opens it**, and brings its line into view.
+- **A part that is missing is asked for.** When a step comes with nothing under "What each
+  new thing means", Brain asks the instructor for that part before showing you the step.
+- **A project of any size.** A small file is shown whole; a big one as an outline plus the
+  lines around your latest change; earlier turns are kept by size. The instructor can ask
+  to see a file whole before it answers.
 
 ## Hints point at the place of the change
 
@@ -152,7 +206,12 @@ instructor looks at your work, **Brain builds and runs the program** in a termin
   the cursor comes out as the board you see, colors included), and stops the program after
   a few seconds.
 - **A program that opens a window** is started, its window is photographed a few seconds
-  later, and it is closed again. Only that window is photographed.
+  later, and it is closed again. Only that window is photographed. A program that redraws
+  all the time, as a game does, is photographed a few times a moment apart, and the
+  instructor is shown the picture the program keeps showing: one taken part-way through a
+  drawing would show a wall that is not missing.
+- A program built in your project is started by its name, the way the instructor writes it;
+  Brain names it the way your terminal needs.
 - The instructor is shown what was printed, how each command ended, and the screen or the
   window. If something failed, it starts from the first error.
 
@@ -282,6 +341,7 @@ the Command Palette; Brain tells you so the first time it pins a hint.
 | `brain.pageAddress` | | Where your page is shown when it runs on a server of its own, such as `http://localhost:3000`. Leave it empty for Brain to open the HTML file in your project itself. |
 | `brain.browserPath` | | The program that opens your page for its picture. Leave it empty for Brain to find Edge or Chrome by itself. |
 | `brain.runOnCheck` | `true` | Before the instructor looks at your work, have Brain save your open files, then build and run your program, and show the instructor what it printed and drew. It changes nothing else of yours. |
+| `brain.contextSize` | `128000` | How much your model can read at once, in tokens, as its maker says. Brain keeps what it shows the instructor well within this, so that a long project never grows past what the model can read. |
 
 ## Your code, your pictures and your key
 
@@ -369,14 +429,18 @@ This is an early version.
 - Taking pictures has been tried with Edge on Windows and one model that can see. Chrome,
   macOS and Linux should work the same way, since the same browser switches are used
   everywhere, but they have not been tried.
-- Running programs has been tried with Microsoft's compiler and Python on Windows. Other
+- Running programs has been tried with Microsoft's compiler and Python on Windows, including
+  a whole window game in C++ compiled and photographed at every one of its 154 checks. Other
   languages work the same way, since the commands are the instructor's, but each has to be
   tried to be sure. A window is photographed on Windows only.
 - The instructor is told which compilers are on the computer by looking in the usual places
   and on the PATH. One installed somewhere unusual has to be pointed out in the lesson.
-- What the instructor is shown about the project still has fixed limits. A project with
-  many large files will reach them; making that work for a project of any size is the next
-  piece of work.
+- What the instructor is shown about the project is kept within what your model can read,
+  however large the project grows (`brain.contextSize`); but a project with many large
+  files has not been run as a whole lesson yet, only as a test.
+- The final game of the lesson above is a first Doom clone, not the game: one room of a map,
+  one enemy that can be shot, one that cannot, no doors, no weapons to pick up, and no end
+  when your own health reaches 0. The instructor said so itself when it closed the lesson.
 - It is not on the Marketplace yet. Install it from the release file.
 
 Problems and ideas are welcome in [Issues](https://github.com/woolcoxm/VisualCodeBrains/issues).

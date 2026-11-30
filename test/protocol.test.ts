@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { commandProblem, parseReply, visibleText } from '../src/instructor/protocol';
+import { commandForTerminal, commandProblem, explanationsIn, explanationsMissing, parseReply, visibleText, withExplanations } from '../src/instructor/protocol';
 
 const block = (hints: unknown): string => `\`\`\`brain\n${JSON.stringify({ hints })}\n\`\`\``;
 const spot = { file: 'sample/todo.js', text: 'saveTodos(todos);', token: 'saveTodos' };
@@ -168,16 +168,16 @@ test('a hint says where its change goes, and the steps of the project come with 
   const reply = parseReply(raw);
   assert.equal(reply.hints[0]?.spots[0]?.where, 'below');
   assert.equal(reply.hints[1]?.spots[0]?.where, undefined, 'a place that makes no sense is left out, which means the line itself');
-  assert.deepEqual(reply.plan, { steps: ['Create the file', 'Print one line'], done: 1 });
+  assert.deepEqual(reply.plan, { steps: ['Create the file', 'Print one line'], done: 1, decisions: [] });
   assert.equal(parseReply(block([{ title: 'A', spots: [spot] }])).plan, undefined);
 });
 
 test('the plan is read strictly: steps are words, and how many are done stays within them', () => {
   const plan = (value: unknown) => parseReply(`\`\`\`brain\n${JSON.stringify({ hints: [], plan: value })}\n\`\`\``).plan;
-  assert.deepEqual(plan({ steps: ['one', 2, '', { title: 'two' }], done: 9 }), { steps: ['one', 'two'], done: 2 });
-  assert.deepEqual(plan({ steps: ['only one'] }), { steps: ['only one'], done: 0 });
+  assert.deepEqual(plan({ steps: ['one', 2, '', { title: 'two' }], done: 9 }), { steps: ['one', 'two'], done: 2, decisions: [] });
+  assert.deepEqual(plan({ steps: ['only one'] }), { steps: ['only one'], done: 0, decisions: [] });
   assert.equal(plan({ steps: [] }), undefined);
-  assert.deepEqual(plan(['a', 'b']), { steps: ['a', 'b'], done: 0 }, 'a bare list of steps is taken for a plan with none done');
+  assert.deepEqual(plan(['a', 'b']), { steps: ['a', 'b'], done: 0, decisions: [] }, 'a bare list of steps is taken for a plan with none done');
   assert.equal(plan('steps'), undefined);
 });
 
@@ -185,4 +185,35 @@ test('the line the instructor says a hint is about is kept, so that it can settl
   const reply = parseReply(`Step.\n\n\`\`\`brain\n${JSON.stringify({ hints: [{ kind: 'bug', title: 'Redraw', body: 'Look.', spots: [{ file: 'index.html', text: 'ctx.fillRect(0, 0, 400, 400);', line: 43 }] }] })}\n\`\`\``);
   assert.equal(reply.hints[0]?.spots[0]?.line, 43);
   assert.equal(parseReply(block([{ title: 'A', spots: [{ file: 'a.js', text: 'x', line: -1 }] }])).hints[0]?.spots[0]?.line, undefined, 'a line that cannot exist is ignored');
+});
+
+test('a program built in the project folder is run the way the terminal needs, when the instructor wrote it the short way', () => {
+  const builtHere = (name: string): boolean => name === 'doom.exe';
+  const here = String.fromCharCode(92);
+  assert.equal(commandForTerminal('doom.exe', 'PowerShell', builtHere), `.${here}doom.exe`, 'PowerShell needs the folder said');
+  assert.equal(commandForTerminal('doom.exe arg1', 'PowerShell', builtHere), `.${here}doom.exe arg1`);
+  assert.equal(commandForTerminal('doom.exe', 'cmd', builtHere), 'doom.exe', 'cmd runs it as it is');
+  assert.equal(commandForTerminal('doom.exe', 'bash', builtHere), 'doom.exe', 'nor does bash need a change');
+  assert.equal(commandForTerminal('doom.exe', 'PowerShell', () => false), 'doom.exe', 'nothing by that name was built here, so it is some other program');
+  assert.equal(commandForTerminal(`.${here}doom.exe`, 'PowerShell', builtHere), `.${here}doom.exe`, 'already the right way');
+  assert.equal(commandForTerminal('python doom.exe', 'PowerShell', builtHere), 'python doom.exe', 'only the program the command starts is touched');
+});
+
+test('a step with lines to type but nothing about them is known, and the missing part is put where it belongs', () => {
+  const step = ['**What to do**', '1. In `main.cpp`, above line 19, type:', '', '```cpp', 'int enemyX = 700;', '```', '', '**Why**', 'An enemy needs a place.'].join('\n');
+  assert.equal(explanationsMissing(step), true, 'no part at all');
+  assert.equal(explanationsMissing(`${step}\n\n**What each new thing means**\n\n**How to check it**\nPress Check my work.`), true, 'a heading with nothing under it');
+  assert.equal(explanationsMissing(`${step}\n\n**What each new thing means**\n- \`int\` makes a whole number.`), false);
+  assert.equal(explanationsMissing('The ceiling is black now. Press Check my work.'), false, 'nothing to type');
+  const part = '**What each new thing means**\n- `int` makes a whole number.\n- `enemyX` is where the enemy stands, from the left.';
+  // In place of the empty heading.
+  const emptied = `${step}\n\n**What each new thing means**\n\n**How to check it**\nA white rectangle shows.`;
+  assert.equal(withExplanations(emptied, part), `${step}\n\n${part}\n\n**How to check it**\nA white rectangle shows.`);
+  // Before "How to check it", when there was no heading.
+  assert.equal(withExplanations(`${step}\n\n**How to check it**\nA white rectangle shows.`, part), `${step}\n\n${part}\n\n**How to check it**\nA white rectangle shows.`);
+  // At the end, when there is neither.
+  assert.equal(withExplanations(step, part), `${step}\n\n${part}\n`);
+  // The part as it comes back, with or without its heading, and never more of the reply than that part.
+  assert.equal(explanationsIn(`${part}\n\n**How to check it**\nToo much.`), part);
+  assert.equal(explanationsIn('**Why**\nNo.'), undefined);
 });

@@ -1,15 +1,20 @@
-import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs';
 import * as path from 'node:path';
 
 /**
  * Starts the scripted lesson (demo/run.ts) in a real VS Code window, against a real model.
- * The lesson pauses after each step until a picture of the window has been taken;
- * demo/pictures.ps1 takes them. Run it in a second terminal while this runs.
+ * Unless BRAIN_NO_PICTURES=1 is set, the lesson pauses after each step until a picture of
+ * the window has been taken; demo/pictures.ps1 takes them, in a second terminal.
  *
  *   BRAIN_API_KEY=<key> npm run demo -- <address> <model>
  *
- * To continue a lesson from the file it ended with, also set BRAIN_CONTINUE_FILE to that
- * file and BRAIN_CONTINUE to what the learner says to open with.
+ * What the run leaves behind (its pictures, the transcript, the learner's answers, the
+ * goal checks) goes into build/demo. Each run starts that folder empty, after moving what
+ * the run before left into build/demo/run-1, run-2, and so on.
+ *
+ * To go on with a lesson that an earlier run began, set BRAIN_PROJECT_DIR to the folder
+ * it named then, and BRAIN_CONTINUE=1. Everything else the run can be told is described
+ * at the top of demo/run.ts.
  */
 
 const [apiUrl, model] = process.argv.slice(2);
@@ -18,15 +23,25 @@ if (!apiUrl || !model) {
   process.exit(2);
 }
 
-// Notes from an earlier run would make the lesson rush past its pauses, or end at once.
+// What the run before left is kept, run by run, and the notes of this one start empty.
 const pictures = path.join(__dirname, '..', '..', 'build', 'demo');
 if (existsSync(pictures)) {
-  for (const name of readdirSync(pictures, { recursive: true })) {
-    if (String(name).endsWith('.done') || /^(finish|stop)$/.test(String(name).split(path.sep).pop() ?? '')) {
-      rmSync(path.join(pictures, String(name)), { force: true });
+  const earlier = readdirSync(pictures).flatMap((name) => /^run-(\d+)$/.exec(name)?.[1] ?? []);
+  const last = earlier.reduce((most, number) => Math.max(most, Number(number)), 0);
+  const kept = path.join(pictures, `run-${last + 1}`);
+  let moved = false;
+  for (const name of readdirSync(pictures)) {
+    if (!/^run-\d+$/.test(name)) {
+      mkdirSync(kept, { recursive: true });
+      renameSync(path.join(pictures, name), path.join(kept, name));
+      moved = true;
     }
   }
+  if (moved) {
+    console.log(`What the run before left is now in build/demo/run-${last + 1}`);
+  }
 }
+mkdirSync(pictures, { recursive: true });
 
 process.env.BRAIN_DEMO = '1';
 process.env.BRAIN_API_URL = apiUrl;

@@ -2,7 +2,7 @@
   "name": "brain",
   "displayName": "Brain",
   "description": "A coding instructor that guides you through building a project and pins hints to your code, without ever writing it for you.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "woolc",
   "license": "MIT",
   "repository": {
@@ -195,6 +195,12 @@
           "scope": "application",
           "default": true,
           "description": "Before the instructor looks at your work, have Brain save your open files, then build and run your program, and show the instructor what it printed and drew. It changes nothing else of yours."
+        },
+        "brain.contextSize": {
+          "type": "number",
+          "default": 128000,
+          "minimum": 2000,
+          "description": "How many tokens the model can take in at once, as its maker says. Brain keeps what it shows the instructor well within this, so that a long project never grows past what the model can read."
         }
       }
     }

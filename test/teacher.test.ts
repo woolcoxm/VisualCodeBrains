@@ -7,7 +7,7 @@ import type { HintSpec } from '../src/contract/types';
 import type { Snapshot } from '../src/instructor/context';
 import { ModelError, textOf, type ChatMessage, type ContentPart, type Picture } from '../src/instructor/model';
 import { INSTRUCTOR_PROMPT } from '../src/instructor/prompt';
-import { sentPicture, Teacher, wordsForAnEdit, type AskModel, type LessonState, type TeacherPorts } from '../src/instructor/teacher';
+import { sentPicture, shownToLearner, Teacher, wordsForAnEdit, type AskModel, type LessonState, type TeacherPorts } from '../src/instructor/teacher';
 import type { RunSpec } from '../src/instructor/protocol';
 import type { RunResult } from '../src/instructor/runner';
 import { Screen } from '../src/instructor/screen';
@@ -107,7 +107,8 @@ test('a goal becomes the first request, and the reply\'s hints are pinned and sh
   const [system, sent] = requests[0];
   assert.equal(system.role, 'system');
   assert.ok(String(system.content).startsWith(INSTRUCTOR_PROMPT), 'the rules come first');
-  assert.match(String(system.content), /\n\n<tools on this computer>\n\(Brain could not find out what is installed\.\)\n<\/tools on this computer>$/, 'with what is on the computer after them');
+  assert.match(String(system.content), /\n\n<tools on this computer>\n\(Brain could not find out what is installed\.\)\n<\/tools on this computer>\n\n<project>\nWhat the learner is building: A to-do list that saves to a file\nThe steps have not been laid out yet\.\n<\/project>$/,
+    'with what is on the computer after them, and then the project as it stands');
   assert.equal(sent.role, 'user');
   const shown = textOf(sent.content);
   assert.match(shown, /<learner>\nThis is what I want to build: A to-do list that saves to a file\./);
@@ -271,6 +272,19 @@ test('a saved conversation comes back, with a note on how to get the hints again
   assert.equal(teacher.active, true, 'nothing to restore leaves the lesson alone');
 });
 
+test('a restored conversation shows the learner\'s presses as presses, not the notes Brain sent the model for them', () => {
+  assert.equal(shownToLearner('The learner asks you to check their work. Look at the files, at anything under <run> and <terminal>, and at any picture.'), 'Check my work');
+  assert.equal(shownToLearner('The learner has not said what they want to build, and has asked you to check their work. Look at <files>.'), 'Check my work');
+  assert.equal(shownToLearner('I have finished this step. What is the next one?'), 'Next step');
+  assert.equal(shownToLearner('The learner is stuck on the current step and asks for a hint. Point at the place in the code.'), 'I need a hint');
+  assert.equal(shownToLearner('The learner is still stuck, and asks for a clearer hint. Say in plain words.'), 'A clearer hint');
+  assert.equal(shownToLearner('The learner is completely stuck, and asks you to say exactly what to change. Give the change.'), 'Tell me exactly what to change');
+  assert.equal(shownToLearner('The learner edited main.cpp, engine.cpp since your last reply. Look at what changed.'), '(edited main.cpp, engine.cpp)');
+  // What the learner really said is kept word for word, even when it begins like a note of Brain's.
+  assert.equal(shownToLearner('The learner asks you to check their work, but I typed this myself: why is it red?'), 'The learner asks you to check their work, but I typed this myself: why is it red?',
+    'only the whole sentence is a note');
+});
+
 test('"Check my work" before any goal begins the lesson with a look at the work', async () => {
   const requests: ChatMessage[][] = [];
   const { teacher, chat } = harness(async (messages) => {
@@ -361,12 +375,12 @@ test('the steps of the project are shown as the instructor lays them out, kept f
   teacher.onChanged = (state) => kept.push(state);
 
   await teacher.start(GOAL);
-  assert.deepEqual(chat.plans, [undefined, { steps: STEPS, done: 0 }], 'nothing is shown until the instructor lays them out');
+  assert.deepEqual(chat.plans, [undefined, { steps: STEPS, done: 0, decisions: [] }], 'nothing is shown until the instructor lays them out');
 
   await teacher.nextStep();
   await teacher.hint();
-  assert.deepEqual(teacher.project, { steps: STEPS, done: 1 }, 'a reply that brings no plan leaves the steps as they were');
-  assert.deepEqual(kept.at(-1)?.plan, { steps: STEPS, done: 1 }, 'and they are saved with the lesson');
+  assert.deepEqual(teacher.project, { steps: STEPS, done: 1, decisions: [] }, 'a reply that brings no plan leaves the steps as they were');
+  assert.deepEqual(kept.at(-1)?.plan, { steps: STEPS, done: 1, decisions: [] }, 'and they are saved with the lesson');
 
   teacher.end();
   assert.equal(teacher.project, undefined);
@@ -404,7 +418,7 @@ test('the step in hand follows the step the reply announces, and never goes back
   });
   await teacher.start(GOAL);
   await teacher.nextStep();
-  assert.deepEqual(teacher.project, { steps: ['Create the file', 'Print one line', 'Make it repeat'], done: 1 }, 'the reply says Step 2, so one step is done');
+  assert.deepEqual(teacher.project, { steps: ['Create the file', 'Print one line', 'Make it repeat'], done: 1, decisions: [] }, 'the reply says Step 2, so one step is done');
 });
 
 /** A picture of the learner's page, as taking one gives it. */
@@ -670,6 +684,135 @@ test('what is on the computer is found out once, and given to the instructor wit
   await teacher.start(GOAL);
   await teacher.nextStep();
   assert.equal(asked, 1);
-  assert.match(textOf(requests[1][0].content), /\n\n<tools on this computer>\n- C\+\+: Microsoft's compiler, cl, version 19\.44\.\n- Python \(3\.14\.2\)\.\n<\/tools on this computer>$/);
+  assert.match(textOf(requests[1][0].content), /\n\n<tools on this computer>\n- C\+\+: Microsoft's compiler, cl, version 19\.44\.\n- Python \(3\.14\.2\)\.\n<\/tools on this computer>\n\n<project>\nWhat the learner is building: A to-do list that saves to a file\nThe steps have not been laid out yet\.\n<\/project>$/);
   assert.ok(textOf(requests[0][0].content).startsWith('You are Brain'), 'the rules come first');
+});
+
+test('the goal and the plan go with every request, long after they have dropped out of what is remembered of the conversation', async () => {
+  const requests: ChatMessage[][] = [];
+  let replies = 0;
+  const { teacher } = harness(async (messages) => {
+    requests.push(messages);
+    replies += 1;
+    return replies === 1
+      ? `${'Step 1.'.padEnd(3900, '.')}\n\n\`\`\`brain\n${JSON.stringify({ hints: [], plan: { steps: ['One', 'Two', 'Three'], done: 0, decisions: ['The walls are red'] } })}\n\`\`\``
+      : `Answer ${replies}.`.padEnd(3900, '.');
+  });
+  await teacher.start(GOAL);
+  for (let turn = 1; turn <= 12; turn++) {
+    await teacher.say(`question ${turn}`);
+  }
+  const last = requests.at(-1) as ChatMessage[];
+  const rules = textOf(last[0].content);
+  assert.match(rules, /<project>\nWhat the learner is building: A to-do list that saves to a file\n/);
+  assert.match(rules, /1\. \[in hand\] One\n2\. \[to do\] Two\n3\. \[to do\] Three\nWhat the learner has asked for along the way, which later steps must respect:\n- The walls are red\n<\/project>$/);
+  // What is remembered of the conversation is kept within a size, the last exchanges always.
+  const remembered = last.slice(1, -1).reduce((sum, message) => sum + textOf(message.content).length, 0);
+  assert.ok(remembered <= 24_000 + 4 * 4_000, `${remembered} characters of the conversation were remembered`);
+  assert.ok(last.length >= 5, 'the last exchange is always there in whole');
+  assert.doesNotMatch(textOf(last.at(-1)?.content ?? ''), /Step 1\./, 'the first reply itself is no longer repeated');
+});
+
+test('a decision is never dropped by a later plan that leaves it out', async () => {
+  let replies = 0;
+  const { teacher } = harness(async () => {
+    replies += 1;
+    const plan = replies === 1 ? { steps: ['One', 'Two'], done: 0, decisions: ['The walls are red', 'The game is called DOOMED'] } : { steps: ['One', 'Two', 'Three'], done: 1 };
+    return `Step.\n\n\`\`\`brain\n${JSON.stringify({ hints: [], plan })}\n\`\`\``;
+  });
+  await teacher.start(GOAL);
+  await teacher.nextStep();
+  assert.deepEqual(teacher.project, { steps: ['One', 'Two', 'Three'], done: 1, decisions: ['The walls are red', 'The game is called DOOMED'] });
+});
+
+test('when more is sent than the model can take in, less of the files is shown and it is asked again', async () => {
+  const budgets: (number | undefined)[] = [];
+  let calls = 0;
+  const chat = new FakeChat();
+  const teacher = new Teacher({
+    ask: async () => {
+      calls += 1;
+      if (calls === 1) {
+        throw new ModelError('The model service refused the request (400). {"error":{"message":"This model\'s maximum context length is 8192 tokens. However, you requested 12000 tokens."}}', 400);
+      }
+      return reply('Step.', []);
+    },
+    snapshot: async (choice) => {
+      budgets.push(choice?.budget);
+      return SNAPSHOT;
+    },
+    onScreen: () => [],
+    pin: async (hints) => resolveLesson({ title: 'Lesson', hints }, () => CODE),
+    contextSize: () => 8192,
+    chat,
+  });
+  await teacher.start(GOAL);
+  assert.equal(calls, 2, 'asked again at once');
+  assert.deepEqual(budgets, [16_384, 8192], 'the budget follows the model\'s size, and is halved');
+  assert.ok(chat.statusTexts.includes('Showing the instructor less of the project, and asking again'), 'the learner is told why there is a wait');
+  assert.equal(chat.ends[0]?.state, 'done');
+
+  // A refusal for any other reason is not retried, and keeps the model's answer.
+  let other = 0;
+  const unhappy = new Teacher({
+    ask: async () => {
+      other += 1;
+      throw new ModelError('The model service refused the request (401). bad key', 401);
+    },
+    snapshot: async () => SNAPSHOT,
+    onScreen: () => [],
+    pin: async (hints) => resolveLesson({ title: 'Lesson', hints }, () => CODE),
+    chat: new FakeChat(),
+  });
+  await unhappy.start(GOAL);
+  assert.equal(other, 1);
+});
+
+test('a reply that only asks to see a file is sent that file whole, and asked again', async () => {
+  const requests: ChatMessage[][] = [];
+  const whole: (readonly string[] | undefined)[] = [];
+  let replies = 0;
+  const chat = new FakeChat();
+  const teacher = new Teacher({
+    ask: async (messages) => {
+      requests.push(messages);
+      replies += 1;
+      return replies === 1 ? '```brain\n{"show":["sample/todo.js"]}\n```' : reply('Now the step.', []);
+    },
+    snapshot: async (choice) => {
+      whole.push(choice?.whole);
+      return SNAPSHOT;
+    },
+    onScreen: () => [],
+    pin: async (hints) => resolveLesson({ title: 'Lesson', hints }, () => CODE),
+    chat,
+  });
+  await teacher.start(GOAL);
+  assert.deepEqual(whole, [[], ['sample/todo.js']], 'the second look shows the file that was asked for, whole');
+  assert.equal(requests.length, 2, 'asked again at once');
+  assert.match(textOf(requests[1].at(-1)?.content ?? ''), /\(You asked to see sample\/todo\.js\. They are in <files> now, marked "shown whole, as you asked"\. Give your reply now\.\)/);
+  assert.equal(chat.ends[0]?.text, 'Now the step.', 'the reply the learner sees is the second one');
+  assert.equal(teacher.turnCount, 1, 'asking to see a file is not a turn of its own');
+});
+
+test('a step that came with nothing about its new lines has that part asked for, and the step is shown whole', async () => {
+  const requests: ChatMessage[][] = [];
+  let replies = 0;
+  const step = ['## Next step: add an enemy', '', '**What to do**', '1. Above line 19, type:', '', '```cpp', 'int enemyX = 700;', '```', '', '**Why**', 'A place to shoot at.', '', '**What each new thing means**', '', '**How to check it**', 'A white rectangle.'].join('\n');
+  const { teacher, chat } = harness(async (messages) => {
+    requests.push(messages);
+    replies += 1;
+    return replies === 1
+      ? `${step}\n\n\`\`\`brain\n${JSON.stringify({ hints: [{ kind: 'task', title: 'enemy', body: 'Above.', spots: [{ file: 'sample/todo.js', text: 'saveTodos(todos);', where: 'above' }] }] })}\n\`\`\``
+      : '**What each new thing means**\n- `int` makes a whole number.';
+  });
+  await teacher.start(GOAL);
+  assert.equal(requests.length, 2, 'asked again for the part alone');
+  assert.match(textOf(requests[1].at(-1)?.content ?? ''), /part "What each new thing means" is empty/);
+  assert.ok(chat.statusTexts.includes('Asking the instructor what the new lines mean'), 'the learner is told why there is a wait');
+  const shown = chat.ends[0]?.text ?? '';
+  assert.match(shown, /\*\*What each new thing means\*\*\n- `int` makes a whole number\.\n\n\*\*How to check it\*\*/, 'the part sits where its empty heading was');
+  // What the instructor is reminded of next time is the step as shown, part and all.
+  const remembered = teacher.save()?.history.at(-1)?.content;
+  assert.equal(typeof remembered === 'string' && remembered.includes('- `int` makes a whole number.'), true);
 });

@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { chooseFiles, diffLines, isShareable, MAX_TERMINAL_RUNS, toLines } from './context';
-import type { CandidateFile, FileChange, Snapshot, TerminalRun } from './context';
+import type { CandidateFile, Choice, FileChange, Snapshot, TerminalRun } from './context';
 
 /** The most a file may weigh before it is left out. */
 const MAX_FILE_BYTES = 100_000;
@@ -30,7 +30,11 @@ export class WorkspaceReader {
     }
   }
 
-  async snapshot(): Promise<Snapshot> {
+  /**
+   * What there is to see of the work. `choice` says how much of the files to show and
+   * which to show whole; the lines put in since the last look are shown around.
+   */
+  async snapshot(choice: Choice = {}): Promise<Snapshot> {
     const folders = vscode.workspace.workspaceFolders ?? [];
     const found = folders.length > 0
       ? await vscode.workspace.findFiles('**/*', EXCLUDE, 2000)
@@ -59,14 +63,19 @@ export class WorkspaceReader {
 
     // What changed is worked out before the new versions replace the old ones.
     const changes: FileChange[] = [];
+    const changedLines = new Map<string, number[]>();
     for (const candidate of candidates) {
-      const change = candidate.changed ? diffLines(candidate.path, this.lastSeen.has(candidate.path) ? toLines(this.lastSeen.get(candidate.path) as string) : undefined, toLines(candidate.text)) : undefined;
+      const after = toLines(candidate.text);
+      const change = candidate.changed ? diffLines(candidate.path, this.lastSeen.has(candidate.path) ? toLines(this.lastSeen.get(candidate.path) as string) : undefined, after) : undefined;
       if (change) {
         changes.push(change);
+        // Where, in the file as it is now, the new lines are: each change from where it starts to as far as it goes.
+        changedLines.set(candidate.path, change.hunks.flatMap((hunk) =>
+          Array.from({ length: Math.max(1, hunk.added.length) }, (_, offset) => hunk.at + offset)));
       }
       this.lastSeen.set(candidate.path, candidate.text);
     }
-    return { ...chooseFiles(candidates), terminal: this.runs.slice(-MAX_TERMINAL_RUNS), changes };
+    return { ...chooseFiles(candidates, { ...choice, changedLines }), terminal: this.runs.slice(-MAX_TERMINAL_RUNS), changes };
   }
 
   /** A file as the learner sees it: with their unsaved changes when it is open. */

@@ -220,14 +220,40 @@ export async function captureScreen(screen: Screen, browser: string, signal: Abo
   return capture('', browser, signal, screenPage(screen));
 }
 
-/** How long a program is given to open its window. */
-const WINDOW_TIMEOUT_MS = 15_000;
+/** How long a program is given to open its window. A build squeezed into the same command as the start takes time too. */
+const WINDOW_TIMEOUT_MS = 45_000;
+/** The most pictures taken of one window, a moment apart, and how long apart they are. */
+const MOST_PICTURES = 6;
+const PICTURE_GAP_MS = 120;
+
+/**
+ * Which of several pictures of one window, taken a moment apart, shows the window as it
+ * is. A program that redraws many times a second, as a game does, can be caught part-way
+ * through a drawing: a wall not yet drawn, a line not yet there. Such a picture is
+ * different each time, while the finished window comes out the same each time, so the
+ * picture seen most often is the one the program keeps showing. When no two are alike the
+ * program is moving, and the latest is as good as any.
+ */
+export function stableOf(hashes: readonly string[]): number {
+  const times = new Map<string, number>();
+  for (const hash of hashes) {
+    times.set(hash, (times.get(hash) ?? 0) + 1);
+  }
+  let best = hashes.length - 1;
+  for (let index = hashes.length - 1; index >= 0; index--) {
+    if ((times.get(hashes[index] as string) ?? 0) > (times.get(hashes[best] as string) ?? 0)) {
+      best = index;
+    }
+  }
+  return best;
+}
 
 /**
  * A picture of the window that a program opened: the first window of any size that
  * belongs to the program, or to something the program started. The program is left
  * running, for the learner to close. Windows only, for now: it is done with the system's
- * own means, and nothing is installed.
+ * own means, and nothing is installed. The window is photographed a few times, a moment
+ * apart, and the picture the program keeps showing is the one given.
  */
 export async function captureWindow(rootProcess: number, settleMs: number, signal: AbortSignal): Promise<Picture> {
   if (process.platform !== 'win32') {
@@ -242,8 +268,9 @@ export async function captureWindow(rootProcess: number, settleMs: number, signa
       windowsHide: true,
     });
     let said = '';
+    let faults = '';
     child.stdout.on('data', (chunk: Buffer) => { said += chunk.toString(); });
-    child.stderr.resume();
+    child.stderr.on('data', (chunk: Buffer) => { faults += chunk.toString(); });
     await finished(child, signal, 'Finding the window of the program took too long.', WINDOW_TIMEOUT_MS + 30_000);
     let answer = '{}';
     for (const line of said.split(/\r?\n/)) {
@@ -251,13 +278,20 @@ export async function captureWindow(rootProcess: number, settleMs: number, signa
         answer = line.trim();
       }
     }
-    const read = JSON.parse(answer) as { ok?: boolean; problem?: string };
+    const read = JSON.parse(answer) as { ok?: boolean; problem?: string; hashes?: unknown };
     if (!read.ok) {
+      // What the script said when it said nothing else is passed on: it is the only account of what went wrong.
+      const first = faults.trim().split(/\r?\n/)[0]?.trim().slice(0, 200);
+      const why = read.problem ?? (first || undefined) ?? 'nothing was said';
       throw new Error(read.problem === 'no window'
         ? 'The program opened no window.'
-        : `The window of the program could not be photographed. (${read.problem ?? 'nothing was said'})`);
+        : `The window of the program could not be photographed. (${why})`);
     }
-    return await pictureIn(file, 'The window of the program came out empty.');
+    const hashes = Array.isArray(read.hashes) ? read.hashes.filter((hash): hash is string => typeof hash === 'string') : [];
+    if (hashes.length === 0) {
+      throw new Error('The window of the program came out empty.');
+    }
+    return await pictureIn(path.join(room, `window-${stableOf(hashes) + 1}.png`), 'The window of the program came out empty.');
   } finally {
     await rm(room, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }).catch(() => undefined);
   }
@@ -280,20 +314,38 @@ async function pictureIn(file: string, missing: string): Promise<Picture> {
 const WINDOW_SCRIPT = [
   '$ErrorActionPreference = \'Stop\'',
   'Add-Type -AssemblyName System.Drawing',
-  'Add-Type @"',
+  'Add-Type -ReferencedAssemblies System.Drawing @"',
   'using System;',
   'using System.Collections.Generic;',
+  'using System.Drawing;',
+  'using System.Drawing.Imaging;',
   'using System.Runtime.InteropServices;',
   'public class BrainWindow {',
   '  public delegate bool Visitor(IntPtr handle, IntPtr param);',
   '  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }',
+  '  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }',
   '  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();',
   '  [DllImport("user32.dll")] public static extern bool EnumWindows(Visitor visit, IntPtr param);',
   '  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr handle);',
   '  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr handle, out uint process);',
   '  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr handle, out RECT rect);',
+  '  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr handle, out POINT point);',
   '  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr handle);',
   '  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr handle, IntPtr target, uint flags);',
+  '  public static int ClientTop(IntPtr handle) {',
+  '    RECT window; GetWindowRect(handle, out window);',
+  '    POINT corner; ClientToScreen(handle, out corner);',
+  '    return corner.Y - window.Top;',
+  '  }',
+  '  public static string Hash(Bitmap picture, int fromRow) {',
+  '    int top = Math.Max(0, Math.Min(fromRow, picture.Height - 1));',
+  '    BitmapData data = picture.LockBits(new Rectangle(0, top, picture.Width, picture.Height - top), ImageLockMode.ReadOnly, picture.PixelFormat);',
+  '    int size = data.Stride * (picture.Height - top);',
+  '    byte[] bytes = new byte[size];',
+  '    Marshal.Copy(data.Scan0, bytes, 0, size);',
+  '    picture.UnlockBits(data);',
+  '    using (System.Security.Cryptography.MD5 md5 = System.Security.Cryptography.MD5.Create()) { return BitConverter.ToString(md5.ComputeHash(bytes)); }',
+  '  }',
   '  public static List<IntPtr> Of(HashSet<uint> processes) {',
   '    List<IntPtr> found = new List<IntPtr>();',
   '    EnumWindows(delegate(IntPtr handle, IntPtr param) {',
@@ -343,21 +395,28 @@ const WINDOW_SCRIPT = [
   'Start-Sleep -Milliseconds 500',
   '$rect = New-Object BrainWindow+RECT',
   '[BrainWindow]::GetWindowRect($window, [ref]$rect) | Out-Null',
-  '$width = $rect.Right - $rect.Left',
-  '$height = $rect.Bottom - $rect.Top',
-  '$bitmap = New-Object System.Drawing.Bitmap $width, $height',
-  '$graphics = [System.Drawing.Graphics]::FromImage($bitmap)',
-  '# The window is asked to draw itself, which works even when it is behind another. If it cannot, its place on screen is copied.',
-  '$target = $graphics.GetHdc()',
-  '$printed = [BrainWindow]::PrintWindow($window, $target, 2)',
-  '$graphics.ReleaseHdc($target)',
-  'if (-not $printed) { $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size) }',
-  '$bitmap.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)',
-  '$graphics.Dispose()',
-  '$bitmap.Dispose()',
-  'Write-Output \'{"ok":true}\'',
+'$width = $rect.Right - $rect.Left',
+'$height = $rect.Bottom - $rect.Top',
+'# The window is asked to draw itself, which works even when it is behind another. If it cannot, its place on screen is copied.',
+'# It is asked more than once, a moment apart: a program that redraws all the time can be caught part-way through a drawing, and the picture seen most often is the one it keeps showing. Only what the program itself drew is compared: the title bar changes for a moment after the window comes forward.',
+'$fromRow = [BrainWindow]::ClientTop($window)',
+'$hashes = @()',
+'for ($i = 1; $i -le ' + MOST_PICTURES + '; $i++) {',
+'  $bitmap = New-Object System.Drawing.Bitmap $width, $height',
+'  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)',
+'  $target = $graphics.GetHdc()',
+'  $printed = [BrainWindow]::PrintWindow($window, $target, 2)',
+'  $graphics.ReleaseHdc($target)',
+'  if (-not $printed) { $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size) }',
+'  $bitmap.Save((Join-Path (Split-Path $out) ("window-{0}.png" -f $i)), [System.Drawing.Imaging.ImageFormat]::Png)',
+'  $hashes += [BrainWindow]::Hash($bitmap, $fromRow)',
+'  $graphics.Dispose()',
+'  $bitmap.Dispose()',
+'  if ($i -ge 3 -and $hashes[$i - 1] -eq $hashes[$i - 2] -and $hashes[$i - 2] -eq $hashes[$i - 3]) { break }',
+'  Start-Sleep -Milliseconds ' + PICTURE_GAP_MS + '',
+'}',
+'Write-Output (\'{"ok":true,"hashes":["\' + ($hashes -join \'","\') + \'"]}\')',
 ].join('\n');
-
 /** Waits for a process to finish, but not for ever, and not past the learner's patience. */
 function finished(child: ChildProcess, signal: AbortSignal, tooLong: string, limitMs = CAPTURE_TIMEOUT_MS): Promise<void> {
   return new Promise((resolve, reject) => {

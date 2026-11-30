@@ -36,11 +36,18 @@ Start-Sleep -Milliseconds 800
 # middle of the window and is known by its blue sign-in button; its own cross closes it.
 $probe = New-Object System.Drawing.Bitmap 1, 1
 $graphics = [System.Drawing.Graphics]::FromImage($probe)
-$graphics.CopyFromScreen($rect.Left + [int]($width * 0.5085), $rect.Top + [int]($height * 0.49), 0, 0, $probe.Size)
+# Several points across the button: its white words can be where a single look lands.
+$blue = 0
+foreach ($across in @(0.465, 0.48, 0.495, 0.51, 0.525, 0.54, 0.555)) {
+  foreach ($down in @(0.475, 0.483, 0.49, 0.497, 0.505)) {
+    $graphics.CopyFromScreen($rect.Left + [int]($width * $across), $rect.Top + [int]($height * $down), 0, 0, $probe.Size)
+    $pixel = $probe.GetPixel(0, 0)
+    if ($pixel.B -gt 150 -and $pixel.R -lt 60) { $blue += 1 }
+  }
+}
 $graphics.Dispose()
-$pixel = $probe.GetPixel(0, 0)
 $probe.Dispose()
-if ($pixel.B -gt 150 -and $pixel.R -lt 60) {
+if ($blue -ge 4) {
   [Window]::SetCursorPos($rect.Left + [int]($width * 0.7315), $rect.Top + [int]($height * 0.2676)) | Out-Null
   Start-Sleep -Milliseconds 150
   [Window]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)

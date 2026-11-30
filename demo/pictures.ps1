@@ -52,15 +52,22 @@ function Save-Window([string]$File, [string]$Keys) {
   # With a fresh profile, VS Code can put its own "sign in to Copilot" box over everything. Escape closes it.
   [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
   Start-Sleep -Milliseconds 800
-  # Newer builds put up a "Welcome to VS Code" box instead, which Escape leaves alone. It sits in
-  # the middle of the window and is known by its blue sign-in button; its own cross closes it.
+  # Newer builds put up a "Welcome to VS Code" box instead, which Escape leaves alone. It sits in the
+  # middle of the window and is known by its blue sign-in button, whose white words can be where a single
+  # look lands; so several points across the button are looked at. Its own cross closes it.
   $probe = New-Object System.Drawing.Bitmap 1, 1
   $graphics = [System.Drawing.Graphics]::FromImage($probe)
-  $graphics.CopyFromScreen($rect.Left + [int]($width * 0.5085), $rect.Top + [int]($height * 0.49), 0, 0, $probe.Size)
+  $blue = 0
+  foreach ($across in @(0.465, 0.48, 0.495, 0.51, 0.525, 0.54, 0.555)) {
+    foreach ($down in @(0.475, 0.483, 0.49, 0.497, 0.505)) {
+      $graphics.CopyFromScreen($rect.Left + [int]($width * $across), $rect.Top + [int]($height * $down), 0, 0, $probe.Size)
+      $pixel = $probe.GetPixel(0, 0)
+      if ($pixel.B -gt 150 -and $pixel.R -lt 60) { $blue += 1 }
+    }
+  }
   $graphics.Dispose()
-  $pixel = $probe.GetPixel(0, 0)
   $probe.Dispose()
-  if ($pixel.B -gt 150 -and $pixel.R -lt 60) {
+  if ($blue -ge 4) {
     Click ($rect.Left + [int]($width * 0.7315)) ($rect.Top + [int]($height * 0.2676))
     Start-Sleep -Milliseconds 1200
   }
@@ -90,7 +97,13 @@ function Save-Window([string]$File, [string]$Keys) {
 Write-Output 'Waiting for the lesson to ask for its first picture...'
 while ((Get-Date) -lt $deadline) {
   if (Test-Path $result) {
-    $line = Get-Content $result -ErrorAction SilentlyContinue | Select-Object -Last 1
+    # Only what the run in hand has written counts: the notes of the run before are still there until it starts.
+    $written = @(Get-Content $result -ErrorAction SilentlyContinue)
+    $last = -1
+    for ($i = 0; $i -lt $written.Count; $i++) { if ($written[$i] -match '^STARTED') { $last = $i } }
+    if ($last -ge 0) { $written = $written[$last..($written.Count - 1)] }
+    $tail = $written | Select-Object -Last 8
+    $line = $tail | Select-Object -Last 1
     if ($line -match '^SHOT (\d+) (.*)$') {
       $number = $Matches[1]
       $done = Join-Path $out "shot-$number.done"
@@ -103,9 +116,11 @@ while ((Get-Date) -lt $deadline) {
         }
       }
     }
-    if ($line -match '^(DONE|FAILED)') {
+    # A failure ends with lines saying where it happened, so the end is looked for over the last lines.
+    $ended = $tail | Where-Object { $_ -match '^(DONE|FAILED)' } | Select-Object -First 1
+    if ($ended) {
       New-Item -ItemType File -Force -Path (Join-Path $out 'finish') | Out-Null
-      Write-Output "The lesson is finished: $line"
+      Write-Output "The lesson is finished: $ended"
       exit 0
     }
   }

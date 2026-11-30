@@ -1,13 +1,15 @@
 import type { ChatPort, HintCard, RunCard, Thinking } from '../contract/chat';
-import { keepPlan, readPlan, withStepInHand } from '../contract/plan';
+import { keepPlan, readPlan, renderProject, withStepInHand } from '../contract/plan';
 import type { Plan } from '../contract/plan';
 import type { LostHint, ResolvedLesson } from '../contract/resolve';
 import type { HintSpec, ResolvedHint } from '../contract/types';
+import type { Choice } from './context';
+import { MAX_TOTAL_CHARS } from './context';
 import type { Snapshot } from './context';
-import { ModelError, refusesPictures, textOf, type ChatMessage, type OnThinking, type Picture } from './model';
+import { ModelError, isTooLong, refusesPictures, textOf, type ChatMessage, type OnThinking, type Picture } from './model';
 import { INSTRUCTOR_PROMPT, learnerContent, renderTools } from './prompt';
-import type { PinSummary } from './prompt';
-import { commandProblem, parseReply, visibleText } from './protocol';
+import type { PinSummary, TurnInput } from './prompt';
+import { commandProblem, EXPLANATIONS_ONLY, explanationsIn, explanationsMissing, parseReply, visibleText, withExplanations } from './protocol';
 import type { RunSpec } from './protocol';
 import type { RunResult } from './runner';
 import type { ShownPicture } from './vision';
@@ -17,8 +19,11 @@ export type AskModel = (messages: ChatMessage[], onText: (piece: string) => void
 /** What the instructor needs from the editor to work. */
 export interface TeacherPorts {
   ask: AskModel;
-  /** What there is to see of the learner's work right now. */
-  snapshot: () => Promise<Snapshot>;
+  /**
+   * What there is to see of the learner's work right now. `choice` says how much of the
+   * files to show and which to show whole.
+   */
+  snapshot: (choice?: Choice) => Promise<Snapshot>;
   /** Puts hints on screen in place of those already there. */
   pin: (hints: HintSpec[]) => Promise<ResolvedLesson>;
   /** Where the hints on screen are now, after the learner may have moved code around. */
@@ -35,6 +40,8 @@ export interface TeacherPorts {
   run?: (spec: RunSpec, signal: AbortSignal) => Promise<RunResult | undefined>;
   /** What is installed on the computer to build and run with, as lines for the instructor. */
   tools?: () => Promise<string[]>;
+  /** How much the model can take in at once, in tokens. What it is shown is kept well within it. */
+  contextSize?: () => number;
   chat: ChatPort;
 }
 
@@ -59,9 +66,14 @@ export interface LessonState {
  */
 type Turn = { kind: 'say' | 'review'; text: string; remember?: string; picture?: Picture; runIt?: boolean; hint?: boolean };
 
-/** The most messages kept from earlier turns. */
-const HISTORY_MESSAGES = 20;
+/** The most of earlier turns that is kept, in characters: about six thousand tokens. The goal and the plan are not kept here; they go with every request. */
+const HISTORY_CHARS = 24_000;
+/** The least of an earlier turn that is kept, so that the last exchange is never cut. */
+const HISTORY_MIN_MESSAGES = 4;
+/** A message of the history is cut to this, so that one long reply does not take the whole room. */
 const MESSAGE_CHARS = 4_000;
+/** How much of the files is shown at the most when a request turns out too long for the model, as a share of the budget. */
+const LEAST_SHOWN = 0.12;
 
 const NEXT_STEP = 'I have finished this step. What is the next one?';
 const BLOCK_ONLY = 'Your reply had no `brain` block at its end, so nothing could be marked in the learner\'s code. Send that block now, and nothing else: the JSON with "hints" for each place the step changes, with "plan" and "run". For each hint, "spots"[0] is the line the change hangs on, with its "text" copied from a line that is in the file already (never the new line), and "where" saying whether the change is "on" that line, or a new line "above" or "below" it. The new line\'s own words go in "title".';
@@ -127,6 +139,16 @@ export class Teacher {
   private askingTools: Promise<void> | undefined;
   private lastReplySeen = '';
   private lastBlockSeen = '';
+  /** How much of the files is shown, as a share of the budget. It is halved each time a request turns out too long for the model. */
+  private shrink = 1;
+  /** Files the instructor has asked to see whole, for its next request only. */
+  private askedFor: string[] = [];
+
+  /** How much of the files to show, and which of them to show whole. */
+  private view(): Choice {
+    const room = Math.min(MAX_TOTAL_CHARS, (this.ports.contextSize?.() || 128_000) * 2);
+    return { budget: Math.round(room * this.shrink), whole: this.askedFor };
+  }
 
   constructor(private readonly ports: TeacherPorts) {}
 
@@ -284,6 +306,8 @@ export class Teacher {
     this.showsPictures = true;
     this.lastRun = undefined;
     this.plan = undefined;
+    this.shrink = 1;
+    this.askedFor = [];
     this.ports.chat.reset('');
     this.ports.chat.plan(undefined);
     this.ports.chat.hint(0);
@@ -314,8 +338,14 @@ export class Teacher {
     this.hintsSoFar = state.hintsSoFar ?? 0;
     // Only a run as it was checked is brought back: the saved state comes from a file.
     this.lastRun = validRun(state.run);
-    this.plan = readPlan(state.plan);
-    this.ports.chat.show(this.goal, this.history.map((message) => ({ role: message.role, content: textOf(message.content) })));
+    // What was saved may hold the same decision more than once, in other words: it comes back said once.
+    this.plan = keepPlan(undefined, readPlan(state.plan));
+    this.ports.chat.show(this.goal, this.history.flatMap((message) => {
+      // What was sent for a turn may have been Brain's own note (a press of a button, a look after an edit): the
+      // learner is shown the press or the edit, never the note.
+      const content = textOf(message.content);
+      return [{ role: message.role, content: message.role === 'user' ? shownToLearner(content) : content }];
+    }));
     this.ports.chat.plan(this.plan);
     this.ports.chat.hint(0);
     this.ports.chat.note(RESTORED);
@@ -336,6 +366,8 @@ export class Teacher {
     this.queued = [];
     this.lastRun = undefined;
     this.plan = undefined;
+    this.shrink = 1;
+    this.askedFor = [];
     this.ports.chat.plan(undefined);
     // The model may have been changed since the last lesson, so it is given a chance to see again.
     this.showsPictures = true;
@@ -390,22 +422,24 @@ export class Teacher {
           this.ports.chat.ran(cardOf(result));
         }
       }
-      const snapshot = await this.ports.snapshot();
+      let snapshot = await this.ports.snapshot(this.view());
       if (overtaken()) {
         return;
       }
-      const seen = { text: input.text, snapshot, onScreen: this.ports.onScreen(), run: result };
+      const seen: TurnInput = { text: input.text, snapshot, onScreen: this.ports.onScreen(), run: result };
       const pictures = this.showsPictures ? await this.look(snapshot, controller.signal, result) : [];
       if (overtaken()) {
         return;
       }
+      /** The rules, and with them the project as it stands. The goal is in every request, so it is never lost. */
+      const rules = (): string => `${this.rules}\n\n${renderProject(this.goal, this.plan)}`;
       const askOnce = (content: ChatMessage['content']): Promise<string> => {
         // The learner may have pressed Stop while the work was being looked at.
         if (controller.signal.aborted) {
           return Promise.reject(new DOMException('Stopped.', 'AbortError'));
         }
         const request: ChatMessage[] = [
-          { role: 'system', content: this.rules },
+          { role: 'system', content: rules() },
           ...this.history,
           { role: 'user', content },
         ];
@@ -428,9 +462,31 @@ export class Teacher {
           }
         }, controller.signal, onThinking);
       };
+      /**
+       * Asks once; and, when more was sent than the model can take in at once, asks again
+       * with less of the files shown, until it fits.
+       */
+      const askFitting = async (build: (seen: TurnInput) => ChatMessage['content']): Promise<string> => {
+        for (let attempt = 0; ; attempt++) {
+          try {
+            return await askOnce(build(seen));
+          } catch (error) {
+            if (attempt >= 3 || overtaken() || !isTooLong(error)) {
+              throw error;
+            }
+            this.shrink = Math.max(LEAST_SHOWN, this.shrink / 2);
+            console.warn(`Brain: more was sent than the model can take in. Asking again with ${Math.round(this.shrink * 100)}% of the files.`);
+            this.ports.chat.status('thinking', 'Showing the instructor less of the project, and asking again');
+            seen.snapshot = snapshot = await this.ports.snapshot(this.view());
+            if (overtaken()) {
+              throw error;
+            }
+          }
+        }
+      };
       const withPictures = learnerContent({ ...seen, pictures, sent: input.picture });
       try {
-        raw = await askOnce(withPictures);
+        raw = await askFitting(() => withPictures);
       } catch (error) {
         // A model that cannot see refuses the pictures. It is asked the same thing without
         // them, and shown no more of them for the rest of the lesson.
@@ -439,20 +495,40 @@ export class Teacher {
         }
         this.showsPictures = false;
         this.ports.chat.note(CANNOT_SEE);
-        raw = await askOnce(learnerContent(seen));
+        raw = await askFitting((current) => learnerContent(current));
       }
       if (overtaken()) {
         return;
       }
       this.lastReplySeen = raw;
       let reply = parseReply(raw, this.hintsSoFar + 1);
+      if (reply.show && reply.show.length > 0 && reply.hints.length === 0) {
+        // The instructor asked to see some files whole before it answers. They are shown, and it is asked again.
+        this.askedFor = reply.show;
+        seen.snapshot = snapshot = await this.ports.snapshot(this.view());
+        if (overtaken()) {
+          return;
+        }
+        this.ports.chat.status('thinking', 'Reading the files it asked for');
+        const asked = reply.show.join(', ');
+        raw = await askFitting((current) => learnerContent({
+          ...current,
+          text: `${current.text}\n\n(You asked to see ${asked}. They are in <files> now, marked "shown whole, as you asked". Give your reply now.)`,
+        }));
+        this.askedFor = [];
+        if (overtaken()) {
+          return;
+        }
+        this.lastReplySeen = raw;
+        reply = parseReply(raw, this.hintsSoFar + 1);
+      }
       if (!reply.hadBlock && reply.text.trim()) {
         // The reply came without the block that marks the places of its changes, so nothing
         // could be pinned. The words stand, and the block is asked for on its own.
         console.warn('Brain: a reply came without its block; asking for the block alone.');
         this.ports.chat.status('thinking', 'Marking the places in your code');
         const again = await this.ports.ask([
-          { role: 'system', content: this.rules },
+          { role: 'system', content: rules() },
           ...this.history,
           { role: 'user', content: input.remember ?? input.text },
           { role: 'assistant', content: raw },
@@ -467,6 +543,27 @@ export class Teacher {
           reply = { ...reply, hints: block.hints, run: block.run ?? reply.run, plan: block.plan ?? reply.plan, warnings: [...reply.warnings, ...block.warnings] };
         } else {
           reply.warnings.push('The reply had no block that marks the places, and none came when it was asked for.');
+        }
+      }
+      if (reply.hints.length > 0 && explanationsMissing(reply.text)) {
+        // A step with lines to type came with nothing about them, and to a beginner that part is the step. It is asked for on its own.
+        console.warn('Brain: a step came with nothing about its new lines; asking for that part.');
+        this.ports.chat.status('thinking', 'Asking the instructor what the new lines mean');
+        const said = await this.ports.ask([
+          { role: 'system', content: rules() },
+          ...this.history,
+          { role: 'user', content: input.remember ?? input.text },
+          { role: 'assistant', content: raw },
+          { role: 'user', content: EXPLANATIONS_ONLY },
+        ], () => {}, controller.signal);
+        if (overtaken()) {
+          return;
+        }
+        const part = explanationsIn(parseReply(said).text);
+        if (part) {
+          reply = { ...reply, text: withExplanations(reply.text, part) };
+        } else {
+          reply.warnings.push('The step said nothing about its new lines, and nothing came when that part was asked for.');
         }
       }
       if (reply.hints.length === 0) {
@@ -617,16 +714,53 @@ function toWaitingCard(hint: LostHint): HintCard {
   return card;
 }
 
+/**
+ * The most recent turns, kept from the end until the room for them is used: the last few
+ * exchanges always, and as many more as fit. What was decided earlier is not lost with
+ * them, since the goal and the plan go with every request, and the learner's decisions
+ * are kept in the plan.
+ */
 function trimHistory(history: ChatMessage[]): ChatMessage[] {
-  return history.slice(-HISTORY_MESSAGES).map((message) =>
+  const clipped = history.map((message) =>
     typeof message.content === 'string' && message.content.length > MESSAGE_CHARS
       ? { ...message, content: `${message.content.slice(0, MESSAGE_CHARS)}...` }
       : message);
+  const kept: ChatMessage[] = [];
+  let used = 0;
+  for (const message of [...clipped].reverse()) {
+    const size = textOf(message.content).length;
+    if (kept.length >= HISTORY_MIN_MESSAGES && used + size > HISTORY_CHARS) {
+      break;
+    }
+    kept.push(message);
+    used += size;
+  }
+  return kept.reverse();
 }
 
 /** A picture as a page can show it: inside its own address. */
 export function dataAddress(picture: Picture): string {
   return `data:${picture.mime};base64,${picture.base64}`;
+}
+
+/**
+ * What the panel shows for a turn of a restored conversation, when what was sent to the
+ * model for it was Brain's own note rather than the learner's words: the press of a
+ * button is shown as that press, and a look after an edit as the edit. Without this, the
+ * learner would come back to find the instructor's instructions shown as their own words.
+ */
+export function shownToLearner(sent: string): string {
+  const file = /^The learner (?:edited (.+?) since your last reply|ran `([^`]+)` in the terminal\.)/.exec(sent);
+  const shown = file?.[1] ? `(edited ${file[1]})` : file?.[2] ? `(ran ${file[2]})` : undefined;
+  const presses: [RegExp, string][] = [
+    [/^The learner asks you to check their work\./, 'Check my work'],
+    [/^The learner has not said what they want to build, and has asked you to check their work\./, 'Check my work'],
+    [/^I have finished this step\./, 'Next step'],
+    [/^The learner is stuck on the current step and asks for a hint\./, 'I need a hint'],
+    [/^The learner is still stuck, and asks for a clearer hint\./, 'A clearer hint'],
+    [/^The learner is completely stuck, and asks you to say exactly what to change\./, 'Tell me exactly what to change'],
+  ];
+  return presses.find(([pattern]) => pattern.test(sent))?.[1] ?? shown ?? sent;
 }
 
 /**

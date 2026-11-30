@@ -3,7 +3,82 @@
 Changes are noted here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and version numbers follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.6.0] - 2026-11-29
+
+A long project in any language: the instructor keeps the goal and what you asked for from
+the first step to the last, can find its way around a project that has grown large, and
+sees your program as it really is. It was run through a whole project, a Doom clone in C++
+with 154 replies, and everything that went wrong in it was fixed; see
+[docs/doom-lesson.md](docs/doom-lesson.md).
+
+### Added
+
+- **The goal is never lost.** With every reply, the instructor is told what you are
+  building, the steps it laid out, and what you asked for along the way. A plan may now
+  have up to 80 steps. Each thing you asked for (a colour, a name, a size, a feature) is
+  written down the moment you ask, and stays for the whole project, even when it cannot
+  be done until later.
+- **A project of any size.** A new setting, `brain.contextSize`, says how much your model
+  can read at once (128,000 tokens by default). Brain keeps what it shows the instructor
+  well within that: a small file is shown whole, a big one as an outline (the lines that
+  declare things, with their numbers) plus the lines around your latest change. The
+  instructor can ask to see a file whole before it answers, and gets it. Earlier turns
+  are kept by size, never losing the last four messages. If a request is still too long
+  for the model, Brain shows it less and asks again at once.
+- A reply that came without the block that carries the hints is asked for again, with
+  only the block.
+- **A part that is missing is asked for.** When a step comes with nothing under "What each
+  new thing means", Brain asks the instructor for that part before showing you the step,
+  and puts it where it belongs.
+- A lesson can be run and photographed in sittings, with the conversation, the plan and
+  the decisions brought back each time (`tools/collectLesson.ts` joins the notes of every
+  sitting into one transcript).
+
+### Changed
+
+- **Questions and changes at any step.** You can ask a question, ask for a change, or
+  wander off at any point: the instructor answers in plain words, makes the change its
+  next step, and carries on toward the goal. If a request would take the project away
+  from what you asked for, it says so and asks.
+- **What was asked for is built.** The instructor does not quietly turn a graphical game
+  into text, a real thing into a mock-up, or a big thing into a toy. When something
+  cannot be done with what is on the computer, it says so and asks how to go on.
+- **The list of what you asked for stays short.** A later decision that restates an
+  earlier one, or gives a newer value (the window is 800 by 600, not 640 by 480), takes
+  its place instead of standing beside it.
+- **A hint's words agree with its pin.** A hint about one line carries the number of the
+  line its pin hangs on, and follows that line as you add lines above it: the instructor
+  can no longer say "above line 59" while the pin sits on line 73.
+- **The editor comes to a step in a file that is closed.** A step about a file that is not
+  open opens it and brings its line into view, as after a restart.
+- **A program's window is photographed as it is.** A program that redraws many times a
+  second, as a game does, could be caught part-way through a drawing, and the instructor
+  would then teach a fix for something that was not wrong. Brain now takes a few
+  pictures a moment apart and shows the instructor the one the program keeps showing.
+- **A program built in your project starts by its name.** The instructor may write
+  `doom.exe`; Brain starts it the way your terminal needs (`.\doom.exe` in PowerShell),
+  on the first run of a window as well as later ones.
+- **A window is waited for long enough** for a build that was written into the same
+  command as the start, and the instructor is told to write the two as two commands.
+- **The instructor teaches more carefully.** It marks a step done only when it has seen
+  it work. It tells you when a line you typed differs from what it asked for, even by one
+  word. When the line it names is in the file more than once, it says which one it means;
+  and when a step deletes lines, it names the later lines by what is on them, since the
+  numbers have moved. It explains every line of a long step, and never tells you about
+  commands, terminals or PowerShell, which are between it and Brain. When the program
+  could not be started for a reason outside your code, it says so in one line and asks
+  you to check again, rather than making a step of it.
+- **Commands that install software are refused**, as well as those that delete or change
+  things: nothing is ever installed on your computer by Brain.
+- A project that will grow large is kept in several small files, one for each part.
+- The plain end-to-end check has four minutes, builds a window program and starts it by
+  its name, and waits for what an edit leads to instead of a fixed pause.
+
+### Fixed
+
+- A conversation brought back after a restart shows your presses of the buttons as
+  presses, and your edits as edits, not as notes from Brain.
+- A picture that could not be taken says what went wrong.
 
 ## [0.5.0] - 2026-11-29
 

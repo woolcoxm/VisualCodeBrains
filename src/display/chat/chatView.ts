@@ -120,9 +120,11 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
   show(goal: string, history: readonly { role: string; content: string }[]): void {
     this.reset(goal);
     for (const message of history) {
+      // What the learner did by a button, or by an edit, is shown the way it was when it happened: as a press, not as words.
+      const action = /^(Check my work|Next step|I need a hint|A clearer hint|Tell me exactly what to change|\(edited )/.test(message.content);
       this.push(message.role === 'assistant'
         ? { id: this.id(), kind: 'teacher', text: message.content, hints: [], state: 'done' }
-        : { id: this.id(), kind: 'learner', text: message.content, action: false });
+        : { id: this.id(), kind: 'learner', text: message.content, action });
     }
   }
 

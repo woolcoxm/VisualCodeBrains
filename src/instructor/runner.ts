@@ -1,7 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { Picture } from './model';
+import { commandForTerminal } from './protocol';
 import type { RunSpec } from './protocol';
 import { Screen, stripAnsi } from './screen';
 import { captureWindow } from './vision';
@@ -149,10 +151,12 @@ export class Runner implements vscode.Disposable {
       return { command, raw: '', problem: 'The window has no folder open.' };
     }
     let child: ChildProcess;
+    // The program is started by the learner's shell, so a program built in the project's folder is named the way that shell needs.
+    const toRun = commandForTerminal(command, this.profile(), (name) => existsSync(path.join(folder, name)));
     try {
-      child = spawn(command, { shell: shellFor(this.profile()), cwd: folder, stdio: ['ignore', 'pipe', 'pipe'] });
+      child = spawn(toRun, { shell: shellFor(this.profile()), cwd: folder, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (error) {
-      return { command, raw: '', problem: `The program could not be started: ${error instanceof Error ? error.message : String(error)}` };
+      return { command: toRun, raw: '', problem: `The program could not be started: ${error instanceof Error ? error.message : String(error)}` };
     }
     this.running = child;
     let raw = '';
@@ -180,7 +184,7 @@ export class Runner implements vscode.Disposable {
     } finally {
       this.stopProgram();
     }
-    return { command, raw, ...(window ? { window } : {}), ...(problem ? { problem } : {}) };
+    return { command: toRun, raw, ...(window ? { window } : {}), ...(problem ? { problem } : {}) };
   }
 
   /**
@@ -193,7 +197,9 @@ export class Runner implements vscode.Disposable {
     if (!terminal) {
       return { raw: '', stopped: false };
     }
-    const execution = terminal.shellIntegration?.executeCommand(command);
+    const folder = this.folder();
+    const toRun = commandForTerminal(command, this.profile(), (name) => Boolean(folder) && existsSync(path.join(folder as string, name)));
+    const execution = terminal.shellIntegration?.executeCommand(toRun);
     if (!execution) {
       return { raw: '', stopped: false };
     }

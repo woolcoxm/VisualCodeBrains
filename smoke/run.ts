@@ -77,9 +77,19 @@ function sampleEditor(): vscode.TextEditor {
 /** Undoes the last edit in the sample editor. That also takes the file back to being unmodified. */
 async function undoLastEdit(): Promise<void> {
   const editor = sampleEditor();
-  await vscode.window.showTextDocument(editor.document, { viewColumn: editor.viewColumn, preview: false });
-  await vscode.commands.executeCommand('undo');
-  await pause(SETTLE_MS);
+  const undo = async (): Promise<void> => {
+    await vscode.window.showTextDocument(editor.document, { viewColumn: editor.viewColumn, preview: false });
+    // The focus takes a moment to arrive, and undo goes to whatever has it.
+    await pause(300);
+    await vscode.commands.executeCommand('undo');
+    await pause(SETTLE_MS);
+  };
+  const before = editor.document.getText();
+  await undo();
+  if (editor.document.getText() === before) {
+    console.log('Brain smoke: the first undo did not reach the editor, so it was tried again');
+    await undo();
+  }
 }
 
 function pinnedTitles(app: Instructor): string {
@@ -94,13 +104,30 @@ function replies(app: Instructor): TeacherItem[] {
   return app.chat.conversation.filter((item): item is TeacherItem => item.kind === 'teacher');
 }
 
-/** Waits until the instructor has finished replying and has replied at least `turns` times. */
-function settled(app: Instructor, turns: number, what: string, timeoutMs = TURN_TIMEOUT_MS): Promise<number> {
-  return until(
-    () => (!app.teacher.thinking && app.teacher.turnCount >= turns ? app.teacher.turnCount : undefined),
-    what,
-    timeoutMs,
-  );
+/** Waits for what an edit leads to: Brain looks at an edit a moment after it is made, and a moment is longer on a busy computer. */
+async function expectSoon(holds: () => boolean, says: () => string, timeoutMs = STEP_TIMEOUT_MS): Promise<void> {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end && !holds()) {
+    await pause(100);
+  }
+  expect(holds(), says());
+}
+
+/** Waits until the instructor has finished replying and has replied at least `turns` times, saying why not when it never does. */
+async function settled(app: Instructor, turns: number, what: string, timeoutMs = TURN_TIMEOUT_MS): Promise<number> {
+  try {
+    return await until(
+      () => (!app.teacher.thinking && app.teacher.turnCount >= turns ? app.teacher.turnCount : undefined),
+      what,
+      timeoutMs,
+    );
+  } catch (error) {
+    const last = app.chat.conversation.filter((item) => item.kind === 'note').at(-1);
+    const reply = replies(app).at(-1);
+    const said = last ? `the panel last said: "${last.text.slice(0, 240)}"` : 'the panel said nothing';
+    const state = reply ? `the last reply is ${reply.state}${reply.error ? ` (${reply.error.slice(0, 240)})` : ''}` : 'there is no reply';
+    throw new Error(`${error instanceof Error ? error.message : String(error)}; the instructor is ${app.teacher.thinking ? 'still thinking' : 'not thinking'}; ${said}; ${state}`);
+  }
 }
 
 async function setAutomaticLooks(on: boolean): Promise<void> {
@@ -218,26 +245,25 @@ export async function run(): Promise<void> {
 
     await check('adding a line moves the pins and the popup with it', async (app) => {
       const before = pinnedLines(app);
+      const moved = before.map((line) => line + 1).join(',');
       await sampleEditor().edit((builder) => builder.insert(new vscode.Position(0, 0), '// a line added by the smoke test\n'));
       await pause(SETTLE_MS);
-      expect(pinnedLines(app).join(',') === before.map((line) => line + 1).join(','),
-        `pins went from ${before} to ${pinnedLines(app)}`);
+      await expectSoon(() => pinnedLines(app).join(',') === moved, () => `pins went from ${before} to ${pinnedLines(app)}`);
       expect(app.brain.focusWindow?.hintId === 'unescaped-html', 'the popup stopped showing its hint');
       await undoLastEdit();
-      expect(pinnedLines(app).join(',') === before.join(','), `pins did not come back: ${pinnedLines(app)} instead of ${before}`);
+      await expectSoon(() => pinnedLines(app).join(',') === before.join(','), () => `pins did not come back: ${pinnedLines(app)} instead of ${before}`);
     });
 
     await check('a rewritten line takes its hint off the screen, and undo brings it back', async (app) => {
       const editor = sampleEditor();
       const hint = app.brain.pinned.find((candidate) => candidate.id === 'shorter-not-done');
       expect(hint, 'the hint "shorter-not-done" is not pinned');
+      const pinned = (): boolean => app.brain.pinned.some((candidate) => candidate.id === 'shorter-not-done');
       await editor.edit((builder) => builder.replace(editor.document.lineAt(hint.pin.line - 1).range, '// rewritten by the smoke test'));
-      await pause(SETTLE_MS);
-      expect(!app.brain.pinned.some((candidate) => candidate.id === 'shorter-not-done'),
-        'the hint is still pinned after its line was rewritten');
+      await expectSoon(() => !pinned(), () => 'the hint is still pinned after its line was rewritten');
       expect(app.brain.misplaced.some((candidate) => candidate.id === 'shorter-not-done'), 'the dropped hint was not reported');
       await undoLastEdit();
-      expect(app.brain.pinned.some((candidate) => candidate.id === 'shorter-not-done'), 'the hint did not come back after undo');
+      await expectSoon(pinned, () => 'the hint did not come back after undo');
     });
 
     await check('a hint for a new line marks the empty line it goes on, and stays on that line once the learner types on it', async (app) => {
@@ -249,20 +275,16 @@ export async function run(): Promise<void> {
         place('front', '  return JSON.parse(raw);', 'below'),
         place('end', 'printTodos(todos);', 'below'),
       ] });
-      let placed = app.brain.pinned.map((hint) => `${hint.id}:${hint.markerLine}`);
+      const marked = (): string => app.brain.pinned.map((hint) => `${hint.id}:${hint.markerLine}`).join(' ');
       // The editor counts the empty line after the last line break, so the last line of this file is line 56.
-      expect(placed.join(' ') === 'under:7 over:7 front:16 end:56', `marked lines: ${placed.join(' ')}`);
+      expect(marked() === 'under:7 over:7 front:16 end:56', `marked lines: ${marked()}`);
       await picture('smoke-places.png');
       // The learner types on the empty line under the first one: the marker stays on that line, and does not jump back to the line above.
       await sampleEditor().edit((builder) => builder.insert(new vscode.Position(6, 0), '// typed by the smoke test'));
-      await pause(SETTLE_MS);
-      placed = app.brain.pinned.map((hint) => `${hint.id}:${hint.markerLine}`);
-      expect(placed.join(' ') === 'under:7 over:7 front:16 end:56', `marked lines after typing: ${placed.join(' ')}`);
+      await expectSoon(() => marked() === 'under:7 over:7 front:16 end:56', () => `marked lines after typing: ${marked()}`);
       await picture('smoke-typed.png');
       await undoLastEdit();
-      await pause(SETTLE_MS);
-      placed = app.brain.pinned.map((hint) => `${hint.id}:${hint.markerLine}`);
-      expect(placed.join(' ') === 'under:7 over:7 front:16 end:56', `marked lines after undo: ${placed.join(' ')}`);
+      await expectSoon(() => marked() === 'under:7 over:7 front:16 end:56', () => `marked lines after undo: ${marked()}`);
       await app.brain.openLesson(sampleLesson);
     });
 
@@ -276,6 +298,20 @@ export async function run(): Promise<void> {
         `on screen: ${app.brain.pinned.map((hint) => `${hint.id}:${hint.markerLine}`).join(' ')}`);
       await picture('smoke-twice.png');
       await app.brain.openLesson(sampleLesson);
+    });
+
+    await check('a step about a file that is not open opens it, and its line is marked there', async (app) => {
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await pause(SETTLE_MS);
+      const sample = (): vscode.TextEditor | undefined => vscode.window.visibleTextEditors.find((editor) => editor.document.uri.path.endsWith(SAMPLE_FILE));
+      expect(!sample(), 'the file is still open, so there is nothing to open');
+      await app.brain.pin({ title: 'Closed', hints: [{ id: 'closed', kind: 'task', title: 'Where the list is saved', body: 'Look here.', spots: [{ file: SAMPLE_FILE, text: 'saveTodos(todos);' }] }] });
+      const opened = await until(sample, 'the file to be opened for its step');
+      await expectSoon(() => app.brain.pinned.map((hint) => hint.id).join(' ') === 'closed', () => `on screen: ${app.brain.pinned.map((hint) => hint.id).join(' ')}`);
+      const marked = app.brain.pinned[0]?.markerLine ?? 0;
+      const inView = (): boolean => opened.visibleRanges.some((range) => range.start.line < marked && marked <= range.end.line + 1);
+      await expectSoon(inView, () => `line ${marked} is not in view`);
+      return `opened, with line ${marked} in view`;
     });
 
     await check('the chat panel opens and shows how to start', async (app) => {
@@ -547,6 +583,36 @@ async function lessonSteps(check: Check, report: string[], save: (state: string)
       expect(build?.exitCode === 0, `the build did not work (code ${build?.exitCode}): ${build?.output.slice(0, 500)}`);
       expect(ran?.exitCode === 0 && ran.output.includes('hello from C++'), `the program did not say hello: ${ran?.output.slice(0, 300)}`);
       return `built with cl (${build.output.split('\n')[0]?.trim() || 'nothing to say'}) and run`;
+    } finally {
+      for (const file of made) {
+        await Promise.resolve(vscode.workspace.fs.delete(file)).catch(() => undefined);
+      }
+    }
+  });
+
+  await check('a window program built in the project is started by its name alone, as an instructor writes it, and its window is photographed', async (app) => {
+    if (process.platform !== 'win32') {
+      report.push('      (not tried here: photographing a window works on Windows only, for now)');
+      return 'not tried on this computer';
+    }
+    const vars = await msvcEnvironment();
+    if (!vars) {
+      report.push('      (not tried here: Microsoft\'s compiler is not on this computer)');
+      return 'not tried on this computer';
+    }
+    const folder = vscode.workspace.workspaceFolders?.[0].uri;
+    const made = ['brain-window.cpp', 'brain-window.exe', 'brain-window.obj'].map((name) => vscode.Uri.joinPath(folder as vscode.Uri, name));
+    await vscode.workspace.fs.writeFile(made[0] as vscode.Uri, Buffer.from(
+      '#include <windows.h>\n#pragma comment(lib, "user32.lib")\n\nint main() {\n  MessageBox(NULL, "hello from a window program that was built here and started by its name alone", "Brain test window", MB_OK);\n  return 0;\n}\n'));
+    try {
+      const result = await app.runner.run({
+        commands: [`cmd /c 'call "${vars}" >nul && cl /EHsc /Fe:brain-window.exe brain-window.cpp'`, 'brain-window.exe'],
+        shows: 'window',
+        seconds: 1,
+      }, new AbortController().signal);
+      expect(result.steps[0]?.exitCode === 0, `the build did not work: ${result.steps[0]?.output.slice(0, 500)}`);
+      expect(result.window, `no window was photographed: ${result.steps[1]?.output.slice(0, 300) || result.problem || 'nothing came of it'}`);
+      return `started as \`${result.steps[1]?.command}\` and photographed`;
     } finally {
       for (const file of made) {
         await Promise.resolve(vscode.workspace.fs.delete(file)).catch(() => undefined);

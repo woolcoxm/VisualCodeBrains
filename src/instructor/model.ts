@@ -327,6 +327,14 @@ function dataLines(event: string): string {
 /** What services say, each in its own words, when what was sent is more than the model can take in at once. */
 const TOO_LONG = /context.?length|context.?window|too (long|large)|exceeds? the (maximum )?(context|token|input)|maximum context|reduce the length|input is too long|prompt is too long/i;
 
+/**
+ * Whether a request failed because more was sent than the model can take in at once.
+ * When so, the same question can be asked again with less shown of the files.
+ */
+export function isTooLong(error: unknown): boolean {
+  return error instanceof ModelError && TOO_LONG.test(error.message);
+}
+
 /** What to do about a refusal, when that is known from its status and what the service said. */
 function adviceFor(status: number, detail = ''): string | undefined {
   if (status === 401 || status === 403) {

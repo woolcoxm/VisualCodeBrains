@@ -1,4 +1,4 @@
-import { placeMarker } from './place';
+import { agreeing, placeMarker } from './place';
 import type { ArrowRef, HintKind, Lesson, ResolvedHint, Spot, SpotRef, Where } from './types';
 
 /** A hint that could not be placed, and why. */
@@ -182,6 +182,14 @@ export function resolveLesson(lesson: Lesson, readLines: LineReader, arrived?: (
       markerLine: 1,
       held: '',
     };
+    // The words of a hint about one line carry the number of the line it hangs on, as that line is now.
+    if (spots.length === 1) {
+      hint.title = agreeing(hint.title, spots[0].line);
+      hint.body = agreeing(hint.body, spots[0].line);
+      if (spots[0].say) {
+        spots[0].say = agreeing(spots[0].say, spots[0].line);
+      }
+    }
     const marker = placeMarker(hint, linesOf(hint.pin.file) ?? [], arrived?.(hint.id));
     hint.markerLine = marker.line;
     hint.held = marker.held;

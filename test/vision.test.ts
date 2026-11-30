@@ -4,7 +4,15 @@ import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { inflateSync } from 'node:zlib';
-import { capture, choosePage, findBrowser, PAGE_HEIGHT, PAGE_WIDTH, PageLook, serve, stampOf } from '../src/instructor/vision';
+import { capture, choosePage, findBrowser, PAGE_HEIGHT, PAGE_WIDTH, PageLook, serve, stableOf, stampOf } from '../src/instructor/vision';
+
+test('of several pictures of one window taken a moment apart, the one the program keeps showing is chosen', () => {
+  assert.equal(stableOf(['a', 'a', 'a']), 2, 'a still window: the last of three alike');
+  assert.equal(stableOf(['half', 'a', 'a', 'a', 'half', 'a']), 5, 'caught part-way through a drawing twice: a whole frame, the latest of them');
+  assert.equal(stableOf(['a', 'b', 'c', 'd', 'e', 'f']), 5, 'a window that never stops changing: the latest');
+  assert.equal(stableOf(['a', 'b', 'a', 'b', 'a', 'b']), 5, 'two states, as often as each other: the latest');
+  assert.equal(stableOf(['a']), 0);
+});
 
 const browser = findBrowser(undefined);
 /** A page that is nothing but a red screen, with a green square in its top left corner. */

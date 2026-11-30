@@ -26,7 +26,7 @@ export class HintPins implements vscode.Disposable {
   /** What the line of each hint's change held when the hint first arrived, as Brain remembers it. */
   private arrived: (id: string) => string | undefined = () => undefined;
 
-  constructor() {
+  constructor(private readonly column: () => vscode.ViewColumn | undefined = () => undefined) {
     const types = {} as Record<HintKind, vscode.TextEditorDecorationType>;
     for (const kind of Object.keys(KINDS) as HintKind[]) {
       const style = KINDS[kind];
@@ -143,12 +143,24 @@ export class HintPins implements vscode.Disposable {
     this.disposables.forEach((disposable) => disposable.dispose());
   }
 
-  /** Brings a line into view in every editor showing its file, without moving the cursor, when it is not on screen. */
+  /**
+   * Brings a line into view, without moving the cursor, when it is not on screen: in
+   * every editor showing its file, and, when none does, the file is opened where the
+   * learner's files are shown first. A step about a file that is closed, or a lesson
+   * picked up again after a restart, would otherwise have no marker anywhere.
+   */
   private reveal(uri: vscode.Uri, line: number): void {
     const at = Math.max(0, line - 1);
-    for (const editor of vscode.window.visibleTextEditors) {
-      if (editor.document.uri.toString() === uri.toString() && !editor.visibleRanges.some((range) => at >= range.start.line && at <= range.end.line)) {
-        editor.revealRange(new vscode.Range(at, 0, at, 0), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+    const range = new vscode.Range(at, 0, at, 0);
+    const showing = vscode.window.visibleTextEditors.filter((editor) => editor.document.uri.toString() === uri.toString());
+    if (showing.length === 0) {
+      void vscode.window.showTextDocument(uri, { viewColumn: this.column() ?? vscode.ViewColumn.Active, preview: false, preserveFocus: true })
+        .then((editor) => editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport));
+      return;
+    }
+    for (const editor of showing) {
+      if (!editor.visibleRanges.some((visible) => at >= visible.start.line && at <= visible.end.line)) {
+        editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
       }
     }
   }

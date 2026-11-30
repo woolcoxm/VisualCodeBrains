@@ -4,25 +4,46 @@
  * showing and how to lay it out.
  */
 
-/** The most lines any one file contributes. */
-export const MAX_FILE_LINES = 300;
-/** Roughly six thousand tokens: enough for a small project, small enough to stay quick and cheap. */
-export const MAX_TOTAL_CHARS = 24_000;
+/** The most lines a file may have to be shown whole. */
+export const MAX_FILE_LINES = 500;
+/**
+ * How much of the files is shown, in characters: about twelve thousand tokens. Enough
+ * for the file in hand and a map of everything else; small enough that a reply still
+ * comes quickly on a project of any size.
+ */
+export const MAX_TOTAL_CHARS = 48_000;
 /** The most recent commands that are shown. */
 export const MAX_TERMINAL_RUNS = 4;
 export const MAX_TERMINAL_CHARS = 1_500;
 /** The most lines shown of what was put in or taken out. */
 export const MAX_CHANGE_LINES = 40;
+/** How many characters the outline of a file may take. */
+const OUTLINE_CHARS = 3_000;
+/** Lines on each side of a line that was put in since the last reply. */
+const AROUND_CHANGE = 6;
+/** The most places in one file that are shown around. */
+const MAX_WINDOWS = 8;
 
 export interface FileView {
   path: string;
+  /** The lines shown. */
   lines: string[];
+  /**
+   * The number in the file of each line shown, when they are chosen lines rather than
+   * the first ones: `lines[i]` is line `at[i]`. Left out when the file is shown whole or
+   * from its first line.
+   */
+  at?: number[];
+  /** How many lines the file has. */
+  of?: number;
   /** The learner has it open in an editor. */
   open: boolean;
   /** It changed since the instructor's last reply. */
   changed: boolean;
-  /** Only its first lines are shown. */
+  /** Not all of its lines are shown. */
   truncated: boolean;
+  /** The instructor asked for this file, so it is shown whole. */
+  asked?: boolean;
 }
 
 /** Something the learner ran in the terminal. */
@@ -122,33 +143,126 @@ export function isShareable(path: string): boolean {
   return !NOT_TEXT.has(extension);
 }
 
+/** What matters besides the budget when choosing what to show. */
+export interface Choice {
+  /** How many characters of files to show at most. */
+  budget?: number;
+  /** For each file, the lines in it now that were put in since the last reply. They are shown, with lines around them. */
+  changedLines?: ReadonlyMap<string, readonly number[]>;
+  /** Files the instructor asked to see whole, whatever their size. */
+  whole?: readonly string[];
+}
+
+/** Roughly how much of the budget a view of a file takes. */
+function costOf(view: FileView): number {
+  return 40 + view.lines.reduce((sum, line) => sum + line.length + 6, 0);
+}
+
 /**
- * Chooses which files to show and in what order: what is open, then what changed, then the
- * rest, smallest path first, until the budget runs out. The first file is always shown.
+ * Chooses which files to show and in what order: the file that is open or has changed
+ * comes first, then the rest, smallest path first, until the budget runs out.
+ *
+ * A small file is shown whole. A big one that is in hand is shown as an outline (the
+ * lines that declare things) together with the lines around each change, so that the
+ * next step can be given without reading all of it; a big one that is not in hand is
+ * shown as an outline only. The first file is always shown, budget or no.
  */
-export function chooseFiles(candidates: CandidateFile[], budget: number = MAX_TOTAL_CHARS): Pick<Snapshot, 'files' | 'omitted'> {
-  const rank = (file: CandidateFile): number => (file.open ? 0 : file.changed ? 1 : 2);
+export function chooseFiles(candidates: CandidateFile[], choice: number | Choice = {}): Pick<Snapshot, 'files' | 'omitted'> {
+  const { budget = MAX_TOTAL_CHARS, changedLines = new Map<string, readonly number[]>(), whole = [] } =
+    typeof choice === 'number' ? { budget: choice } : choice;
+  const rank = (file: CandidateFile): number => (file.open || whole.includes(file.path) ? 0 : file.changed ? 1 : 2);
   const ordered = [...candidates].sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path));
   const files: FileView[] = [];
   const omitted: string[] = [];
   let left = budget;
-  for (const candidate of ordered) {
-    if (files.length > 0 && candidate.text.length > left) {
+  for (const [index, candidate] of ordered.entries()) {
+    const all = toLines(candidate.text);
+    const inHand = candidate.open || candidate.changed || whole.includes(candidate.path);
+    const base = { path: candidate.path, open: candidate.open, changed: candidate.changed, of: all.length };
+    const from = (indexes: number[]): FileView => ({ ...base, lines: indexes.map((at) => all[at] ?? ''), at: indexes.map((at) => at + 1), truncated: true });
+    const changed = changedLines.get(candidate.path) ?? [];
+    // The ways to show the file, best first.
+    const views: FileView[] = [
+      { ...base, lines: all, truncated: false, ...(whole.includes(candidate.path) ? { asked: true } : {}) },
+      ...(all.length > 0 ? [from(focusOf(candidate.path, all, changed, inHand ? 16_000 : OUTLINE_CHARS))] : []),
+    ];
+    // A file that is always shown: one asked for, whole whatever its size; or the only one there is, as much of it as fits.
+    const view = whole.includes(candidate.path) ? views[0] : views.find((option) => costOf(option) <= left) ?? (index === 0 ? views.at(-1) : undefined);
+    if (!view) {
       omitted.push(candidate.path);
       continue;
     }
-    const all = toLines(candidate.text);
-    const lines = all.slice(0, MAX_FILE_LINES);
-    files.push({
-      path: candidate.path,
-      lines,
-      open: candidate.open,
-      changed: candidate.changed,
-      truncated: lines.length < all.length,
-    });
-    left -= candidate.text.length;
+    files.push(view);
+    left -= costOf(view);
   }
   return { files, omitted };
+}
+
+/** The first lines of a file are always worth seeing. */
+const HEAD_LINES = 12;
+
+/**
+ * The lines of a big file that matter for the next step: those that declare what it is
+ * made of, the first lines, and, for a file in hand, some lines around each change.
+ */
+export function focusOf(path: string, lines: string[], changed: readonly number[] = [], chars = OUTLINE_CHARS): number[] {
+  const wanted = new Set<number>();
+  outlineOf(path, lines).forEach((at) => wanted.add(at));
+  lines.slice(0, HEAD_LINES).forEach((_, at) => wanted.add(at));
+  if (chars > OUTLINE_CHARS) {
+    [...changed].sort((a, b) => a - b).slice(-MAX_WINDOWS).forEach((line) => {
+      for (let at = Math.max(0, line - 1 - AROUND_CHANGE); at <= Math.min(lines.length - 1, line - 1 + AROUND_CHANGE); at++) {
+        wanted.add(at);
+      }
+    });
+  }
+  const picked: number[] = [];
+  let used = 0;
+  for (const at of [...wanted].sort((a, b) => a - b)) {
+    used += (lines[at]?.length ?? 0) + 6;
+    if (picked.length > 0 && used > chars) {
+      break;
+    }
+    picked.push(at);
+  }
+  // A file with nothing that looks like a declaration, such as a data file, is shown from its first line instead.
+  return picked.length >= 3 || lines.length <= HEAD_LINES
+    ? picked
+    : Array.from({ length: Math.min(MAX_FILE_LINES, lines.length) }, (_, at) => at);
+}
+
+/**
+ * The lines that say what a file is made of, whatever the language: the functions,
+ * classes, includes and constants it declares, and not what is inside them. Found by the
+ * shape of a line, since nothing here parses every language there is.
+ */
+export function outlineOf(path: string, lines: string[]): number[] {
+  const python = /\.(py|rb)$/i.test(path);
+  const indent = (line: string): number => line.length - line.trimStart().length;
+  return lines.flatMap((line, at) => {
+    const text = line.trim();
+    if (text === '' || text.startsWith('//') || text.startsWith('*') || text.startsWith('/*') || (text.startsWith('# ') && !python)) {
+      return [];
+    }
+    if (python) {
+      return /^(def |class )/.test(text) && indent(line) <= 4
+        || (indent(line) === 0 && /^(import |from |[A-Z_][A-Z0-9_]* *=)/.test(text)) ? [at] : [];
+    }
+    if (/^#\s*(include|define|pragma|import|using)\b/.test(text) || /^#!/.test(text)) {
+      return [at];
+    }
+    if (indent(line) <= 2 && /^(class|struct|enum|union|namespace|interface|impl|trait|mod|function|fn|func|def|sub|export)\b/.test(text)) {
+      return [at];
+    }
+    // A function's first line: little indentation, a type and a name (or a name and what it belongs to) followed by
+    // brackets, and an opening brace or a semicolon after. A call on its own has one word before the brackets, and is left out.
+    const signature = indent(line) <= 4
+      && /^[A-Za-z_][\w:<>,\s\*&]*\s\**\w+\s*\([^;]*\)\s*(const)?\s*(\{|;|->|$)/.test(text)
+      && !/^(if|for|while|switch|return|else|catch)\b/.test(text);
+    // Something declared at the top level of the file, which in most languages is where only declarations may stand.
+    const global = indent(line) === 0 && !/^[})\];]/.test(text) && !/^(if|for|while|switch|return|else|try|catch)\b/.test(text) && /[;{]$/.test(text);
+    return signature || global ? [at] : [];
+  });
 }
 
 /** The files with line numbers, the way the instructor is told to copy text from. */
@@ -161,15 +275,25 @@ export function renderSnapshot(snapshot: Snapshot): string {
     const notes = [
       file.open && 'open in the editor',
       file.changed && 'changed since the last reply',
-      file.truncated && `only the first ${file.lines.length} of its lines shown`,
+      file.asked && 'shown whole, as you asked',
+      file.at && (file.changed ? 'an outline, with the lines around the change' : 'an outline'),
+      !file.at && file.truncated && `only the first ${file.lines.length} of its lines shown`,
     ].filter(Boolean);
-    out.push(`--- ${file.path} (${file.lines.length} lines${notes.length ? `; ${notes.join(', ')}` : ''}) ---`);
-    file.lines.forEach((line, index) => out.push(`${String(index + 1).padStart(4)}|${line}`));
+    out.push(`--- ${file.path} (${file.of ?? file.lines.length} lines${notes.length ? `; ${notes.join(', ')}` : ''}) ---`);
+    let previous = 0;
+    file.lines.forEach((line, index) => {
+      const number = file.at?.[index] ?? index + 1;
+      if (number > previous + 1) {
+        out.push(`      (... ${number - previous - 1} lines not shown)`);
+      }
+      out.push(`${String(number).padStart(4)}|${line}`);
+      previous = number;
+    });
   }
   if (snapshot.omitted.length > 0) {
     const shown = snapshot.omitted.slice(0, 30).join(', ');
     const rest = snapshot.omitted.length - 30;
-    out.push(`(Left out to stay within budget: ${shown}${rest > 0 ? `, and ${rest} more` : ''}.)`);
+    out.push(`(Left out to stay within budget: ${shown}${rest > 0 ? `, and ${rest} more` : ''}. To see one of them, end your reply with a \`brain\` block that asks for it: {"show": ["${snapshot.omitted[0]}"]})`);
   }
   return out.join('\n');
 }

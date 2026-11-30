@@ -28,7 +28,7 @@ interface FocusState {
  * edits, and nothing in this file can write a file.
  */
 export class Brain implements vscode.Disposable {
-  private readonly pins = new HintPins();
+  private readonly pins = new HintPins(() => this.learnerColumn);
   private readonly disposables: vscode.Disposable[] = [];
   private readonly home: vscode.Uri;
   private readonly lines = new Map<string, string[]>();

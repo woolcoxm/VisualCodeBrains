@@ -172,7 +172,7 @@ export function activate(context: vscode.ExtensionContext): Instructor {
       }
       return askModel(settings, messages, onText, signal, onThinking);
     },
-    snapshot: () => work.snapshot(),
+    snapshot: (choice) => work.snapshot(choice),
     look,
     run: async (spec, signal) => {
       if (!vscode.workspace.getConfiguration().get<boolean>('brain.runOnCheck', true)) {
@@ -194,6 +194,7 @@ export function activate(context: vscode.ExtensionContext): Instructor {
       }
     },
     tools,
+    contextSize: () => vscode.workspace.getConfiguration().get<number>('brain.contextSize', 128_000),
     pin: async (hints) => {
       const placed = await brain.pin({ title: 'Lesson', hints });
       if (placed.hints.length > 0) {
