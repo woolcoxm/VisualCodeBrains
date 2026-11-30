@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { contentAfter, formFor, inTurn, leftOut, offKeyAnswer, onlyAPress, problemWith, readLearnerMoves, unfaithful, withMove, type Files, type LearnerMove } from '../demo/learner';
+import { contentAfter, formFor, inTurn, leftOut, lineChanges, offKeyAnswer, onlyAPress, problemWith, readLearnerMoves, unfaithful, withMove, type Files, type LearnerMove } from '../demo/learner';
 
 /** The one change in an answer that holds one. */
 const move = (answer: string, previousFile = ''): unknown => readLearnerMoves(answer, previousFile)[0];
@@ -271,4 +271,15 @@ test('the changes of one answer are checked one after another, each against the 
   assert.equal(turn.problems.length, 1, 'the last names lines that are not there');
   assert.match(turn.problems[0]?.[1] ?? '', /only 4 lines/);
   assert.equal(withMove(turn.made[1] as LearnerMove, withMove(turn.made[0] as LearnerMove, page)).get('main.cpp'), 'e\nf\ng\nh');
+});
+
+test('the runs of lines that turn one text into another, from the top of the text down', () => {
+  assert.deepEqual(lineChanges('a\nb\nc\nd\n', 'a\nx\ny\nb\nw\nd\n'), [
+    { at: 1, remove: 0, insert: ['x', 'y'] },
+    { at: 2, remove: 1, insert: ['w'] },
+  ]);
+  assert.deepEqual(lineChanges('int a;\nint b;\n', 'int c;\n'), [{ at: 0, remove: 2, insert: ['int c;'] }]);
+  assert.deepEqual(lineChanges('a\n', 'a\nb\n'), [{ at: 1, remove: 0, insert: ['b'] }], 'a line added at the end');
+  assert.deepEqual(lineChanges('a\n', 'a\n'), []);
+  assert.deepEqual(lineChanges('', 'x\n'), [{ at: 0, remove: 0, insert: ['x'] }]);
 });

@@ -5,7 +5,8 @@ import * as vscode from 'vscode';
 import type { Instructor } from '../src/extension';
 import { isShareable } from '../src/instructor/context';
 import type { ModelSettings } from '../src/instructor/model';
-import { inTurn, learnerMoves, leftOut, offKeyAnswer, onlyAPress, unfaithful, withMove, type Files, type LearnerMove } from './learner';
+import { inTurn, learnerMoves, leftOut, lineChanges, offKeyAnswer, onlyAPress, unfaithful, withMove, type Files, type LearnerMove } from './learner';
+import { typeLines } from './typing';
 
 /**
  * Runs a whole lesson in a real VS Code window against a real model, with nobody at the
@@ -48,6 +49,15 @@ const FINISH_AT = Number(process.env.BRAIN_FINISH_AT ?? 0);
 const FINISHING = { kind: 'change', text: 'i think the game is good enough now. can you wrap it up and tell me how to play it?' };
 /** What the random choices follow from, so that a run can be made again. */
 const SEED = Number(process.env.BRAIN_SEED ?? 1);
+/**
+ * With BRAIN_TYPE=1 the learner types like a person instead of the file being written in
+ * one go: each character is a change of its own, and before every line there is a pause,
+ * as there is for someone reading the step while they type. It is the only way to see what
+ * Brain does while a learner is in the middle of a step.
+ */
+const TYPING = process.env.BRAIN_TYPE === '1';
+/** How long the learner looks at the step before typing the next line, and between two characters. */
+const PACE = { line: Number(process.env.BRAIN_TYPE_PAUSE_MS ?? 12_000), key: Number(process.env.BRAIN_TYPE_KEY_MS ?? 90) };
 /** Picks a lesson up from where an earlier stretch left it: the learner asks for a check instead of a new lesson. */
 const CONTINUE = process.env.BRAIN_CONTINUE === '1';
 /**
@@ -445,6 +455,53 @@ export async function run(): Promise<void> {
             await app.teacher.say(word.text);
           }
         }
+      } else if (TYPING) {
+        // Typed like a person: a character at a time, with a pause before every line, and
+        // whatever Brain does during those pauses is left to happen.
+        let created = false;
+        const looksAtStart = app.teacher.turnCount;
+        for (const move of changes) {
+          const name = move.file;
+          created ||= !existsSync(path.join(folder.fsPath, name));
+          const file = vscode.Uri.joinPath(folder, name);
+          if (created) {
+            await vscode.workspace.fs.writeFile(file, Buffer.from(''));
+          }
+          if (!editor || editor.document.uri.toString() !== file.toString()) {
+            const document = await vscode.workspace.openTextDocument(file);
+            editor = await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.One, preview: false });
+          }
+          const before = files.get(name) ?? '';
+          for (const [changed, content] of withMove(move, files)) {
+            files.set(changed, content);
+          }
+          const after = files.get(name) ?? '';
+          picture += 1;
+          await shot(picture, `step ${step}: the step on screen, before a key is typed`);
+          let pauses = 0;
+          await typeLines(editor, lineChanges(before, after), async (line) => {
+            pauses += 1;
+            if (pauses === 2) {
+              // Ten seconds into the pause: longer than the pause after which Brain looks by itself.
+              await pause(10_000);
+              picture += 1;
+              await shot(picture, `step ${step}: paused on line ${line + 1}, before typing it`);
+            }
+          }, PACE);
+          const typed = editor.document.getText().replace(/\r\n/g, '\n');
+          if (typed !== after) {
+            say(`NOTE step ${step}: what was typed came out different from what the learner meant to type.`);
+          }
+        }
+        while (app.teacher.thinking) {
+          await pause(500);
+        }
+        if (app.teacher.turnCount > looksAtStart) {
+          picture += 1;
+          await shot(picture, `step ${step}: typed, after the looks Brain made by itself`);
+        }
+        expected = app.teacher.turnCount + 1;
+        await app.teacher.check();
       } else {
         let created = false;
         let last: string | undefined;

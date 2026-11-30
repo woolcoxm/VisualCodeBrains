@@ -7,7 +7,7 @@ import type { Snapshot } from './instructor/context';
 import { askModel, ModelError } from './instructor/model';
 import { sampleLesson } from './instructor/sampleLesson';
 import { ModelConfig } from './instructor/settings';
-import { sentPicture, Teacher, wordsForAnEdit } from './instructor/teacher';
+import { sentPicture, Teacher } from './instructor/teacher';
 import type { LessonState } from './instructor/teacher';
 import { choosePage, captureScreen, findBrowser, PageLook, stampOf } from './instructor/vision';
 import type { ShownPicture } from './instructor/vision';
@@ -27,16 +27,17 @@ export interface Instructor {
 }
 
 /**
- * How long to wait after the learner stops typing before the instructor looks at the work.
- * Long enough that a pause to read the instruction is not taken for having finished, and
- * short enough that the reply does not seem long in coming.
+ * How long after the learner stops typing to point out Check my work, once they have
+ * made a start on the step. Nothing else happens when they stop: a beginner pauses
+ * between every line of a step to read the instruction, and a look in the middle of a
+ * step told them their half-typed line was wrong, once for every line. The step stays
+ * on screen until they ask for the look.
  */
-const LOOK_AFTER_EDIT_MS = 8000;
+const LOOK_AFTER_EDIT_MS = 15_000;
+/** How many edits count as a start on the step: one key does not, so the reminder does not come after an Enter. */
+const EDITS_FOR_A_START = 3;
 /** Where a lesson is kept between sessions. */
 const LESSON_STATE = 'brain.lesson';
-/** Whether the learner has been told how to keep VS Code's Comments panel from opening. */
-const COMMENTS_TIPPED = 'brain.commentsTipped';
-const COMMENTS_TIP = 'VS Code may open its own **Comments** panel at the bottom of the window when it sees a hint. It lists the same hints, and can simply be closed. To stop it opening on its own, press Ctrl+Shift+P, type **Brain: Keep the Comments panel closed**, and press Enter.';
 /** The most of a command's output that is kept. */
 const MAX_OUTPUT_CHARS = 4_000;
 /** What the panel sends with a picture that the learner sent without words. */
@@ -147,17 +148,6 @@ export function activate(context: vscode.ExtensionContext): Instructor {
   let toolsKnown: Promise<string[]> | undefined;
   const tools = (): Promise<string[]> => (toolsKnown ??= describeTools(learnerShell()));
 
-  // VS Code opens its own Comments panel when it sees a hint, which is in the way. The learner is told once how to stop that.
-  let commentsTipped = context.workspaceState.get<boolean>(COMMENTS_TIPPED) === true;
-  const commentsTip = (): void => {
-    if (commentsTipped || vscode.workspace.getConfiguration('comments').get<string>('openView', 'file') === 'never') {
-      return;
-    }
-    commentsTipped = true;
-    void context.workspaceState.update(COMMENTS_TIPPED, true);
-    chat.note(COMMENTS_TIP);
-  };
-
   // The instructor itself. It is given ways out, and none of them can write: asking the
   // model, reading the work, running the program, photographing it, and pinning hints.
   const teacher = new Teacher({
@@ -195,17 +185,18 @@ export function activate(context: vscode.ExtensionContext): Instructor {
     },
     tools,
     contextSize: () => vscode.workspace.getConfiguration().get<number>('brain.contextSize', 128_000),
-    pin: async (hints) => {
-      const placed = await brain.pin({ title: 'Lesson', hints });
-      if (placed.hints.length > 0) {
-        commentsTip();
-      }
-      return placed;
-    },
+    pin: (hints, role) => brain.pin({ title: 'Lesson', hints }, role),
     onScreen: () => brain.onScreen(),
     chat,
   });
-  teacher.onChanged = (state) => void context.workspaceState.update(LESSON_STATE, state);
+  /** How many edits the learner has made since the instructor last replied: a start on the step in hand. */
+  let editsSinceReply = 0;
+  teacher.onChanged = (state) => {
+    editsSinceReply = 0;
+    void context.workspaceState.update(LESSON_STATE, state);
+  };
+  // As the learner's edits move the lines of the step, the places named at the top of the panel are told their new lines.
+  brain.onMoved = (hints) => chat.places(hints.map((hint) => ({ id: hint.id, line: hint.markerLine })));
   teacher.restore(context.workspaceState.get<LessonState>(LESSON_STATE));
   void config.isReady().then((ready) => {
     if (!ready) {
@@ -213,28 +204,30 @@ export function activate(context: vscode.ExtensionContext): Instructor {
     }
   });
 
-  const autoLooks = (): boolean => vscode.workspace.getConfiguration().get<boolean>('brain.autoReview', true);
-  const idleText = (): string => (autoLooks() ? 'Watching for your changes' : 'Paused. Press Check my work when you want me to look');
-  chat.idleInLesson = idleText();
+  /** Whether the instructor looks at what a command printed when the learner runs one in the terminal themselves. */
+  const looksAfterCommands = (): boolean => vscode.workspace.getConfiguration().get<boolean>('brain.autoReview', true);
   /** What each command the learner runs is printing, read from its first character. */
   const printing = new Map<vscode.TerminalShellExecution, Promise<string>>();
 
-  // After an edit the instructor waits for the learner to stop typing, then looks once:
-  // it runs the program and answers, so that there is one reply for each change.
-  let lookTimer: NodeJS.Timeout | undefined;
-  const edited = new Set<string>();
-  const lookSoon = (): void => {
-    if (!autoLooks() || !teacher.active) {
+  // When the learner stops typing, nothing happens to the step: no run, no reply, no marker
+  // moved. A beginner pauses between every line to read the instruction, and a look in the
+  // middle of a step told them their half-typed line was wrong, once for every line. Only
+  // Check my work, which they press, asks for a look; after a pause, once they have made a
+  // start, it is pointed out.
+  let nudgeTimer: NodeJS.Timeout | undefined;
+  const stoppedTyping = (): void => {
+    chat.nudge(false);
+    if (nudgeTimer) {
+      clearTimeout(nudgeTimer);
+    }
+    if (!looksAfterCommands() || !teacher.active) {
       return;
     }
-    if (lookTimer) {
-      clearTimeout(lookTimer);
-    }
-    lookTimer = setTimeout(() => {
-      lookTimer = undefined;
-      const files = [...edited];
-      edited.clear();
-      void teacher.reviewAutomatically(wordsForAnEdit(files));
+    nudgeTimer = setTimeout(() => {
+      nudgeTimer = undefined;
+      if (teacher.active && !teacher.thinking && editsSinceReply >= EDITS_FOR_A_START) {
+        chat.nudge(true);
+      }
     }, LOOK_AFTER_EDIT_MS);
   };
 
@@ -261,20 +254,16 @@ export function activate(context: vscode.ExtensionContext): Instructor {
   };
 
   const toggleAutoLooks = async (): Promise<void> => {
-    await vscode.workspace.getConfiguration().update('brain.autoReview', !autoLooks(), vscode.ConfigurationTarget.Global);
-    chat.idleInLesson = idleText();
-    chat.status('idle', teacher.active ? idleText() : 'Ready. Type what you want to build');
+    await vscode.workspace.getConfiguration().update('brain.autoReview', !looksAfterCommands(), vscode.ConfigurationTarget.Global);
+    chat.note(looksAfterCommands()
+      ? 'When you run a command in the terminal, the instructor will look at what it printed.'
+      : 'The instructor will not look at what you run in the terminal. Press Check my work when you want a look.');
   };
 
   const endLesson = (): void => {
     teacher.end();
     brain.clear();
     pageLook.reset();
-  };
-
-  const keepCommentsPanelClosed = async (): Promise<void> => {
-    await vscode.workspace.getConfiguration('comments').update('openView', 'never', vscode.ConfigurationTarget.Global);
-    chat.note('Done. The Comments panel will not open on its own from now on.');
   };
 
   chat.onAction = (action: ChatAction): void => {
@@ -310,6 +299,9 @@ export function activate(context: vscode.ExtensionContext): Instructor {
       case 'focus':
         void brain.focus(action.hint);
         break;
+      case 'goto':
+        void brain.goTo(action.hint);
+        break;
     }
   };
 
@@ -323,17 +315,19 @@ export function activate(context: vscode.ExtensionContext): Instructor {
     vscode.commands.registerCommand('brain.endLesson', endLesson),
     vscode.commands.registerCommand('brain.openFocus', () => brain.pickHint()),
     vscode.commands.registerCommand('brain.focusHint', (argument: unknown) => brain.focus(hintIdFrom(argument))),
+    // Puts the cursor where a hint's change starts; the link in a hover and the button on the step's card run it.
+    vscode.commands.registerCommand('brain.goToHint', (argument: unknown) => brain.goTo(hintIdFrom(argument))),
     // The two things a note under a line offers: these are what its links run.
     vscode.commands.registerCommand('brain.checkWork', () => void teacher.check()),
     vscode.commands.registerCommand('brain.askHint', () => void teacher.hint()),
-    vscode.commands.registerCommand('brain.closeCommentsPanel', () => void keepCommentsPanelClosed()),
     vscode.window.registerWebviewViewProvider(ChatView.VIEW_ID, chat),
     vscode.workspace.onDidChangeTextDocument((event) => {
-      brain.edited();
+      // The markers of the step move with their lines, and nothing else happens until the learner asks for a look.
+      brain.edited(event);
       work.noteChanged(event.document);
       if (teacher.active && event.document.uri.scheme === 'file') {
-        edited.add(vscode.workspace.asRelativePath(event.document.uri, false).replace(/\\/g, '/'));
-        lookSoon();
+        editsSinceReply += 1;
+        stoppedTyping();
       }
     }),
     vscode.window.onDidStartTerminalShellExecution((event) => {
@@ -360,7 +354,7 @@ export function activate(context: vscode.ExtensionContext): Instructor {
       }
       void (async () => {
         work.noteTerminal({ command, output: (await printed).slice(-MAX_OUTPUT_CHARS), exitCode: event.exitCode });
-        if (autoLooks()) {
+        if (looksAfterCommands()) {
           await teacher.reviewAutomatically(
             `The learner ran \`${command}\` in the terminal. What it printed is under <terminal>. Start from what it says: if it failed, ask what the message points at before explaining it.`,
           );

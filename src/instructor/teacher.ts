@@ -2,7 +2,8 @@ import type { ChatPort, HintCard, RunCard, Thinking } from '../contract/chat';
 import { keepPlan, readPlan, renderProject, withStepInHand } from '../contract/plan';
 import type { Plan } from '../contract/plan';
 import type { LostHint, ResolvedLesson } from '../contract/resolve';
-import type { HintSpec, ResolvedHint } from '../contract/types';
+import { stepIn, stepRole } from '../contract/step';
+import type { HintSpec, PinRole, ResolvedHint } from '../contract/types';
 import type { Choice } from './context';
 import { MAX_TOTAL_CHARS } from './context';
 import type { Snapshot } from './context';
@@ -24,8 +25,11 @@ export interface TeacherPorts {
    * files to show and which to show whole.
    */
   snapshot: (choice?: Choice) => Promise<Snapshot>;
-  /** Puts hints on screen in place of those already there. */
-  pin: (hints: HintSpec[]) => Promise<ResolvedLesson>;
+  /**
+   * Puts a reply's hints on screen. A step takes the screen for itself; something said
+   * beside the step in hand is added to its markers.
+   */
+  pin: (hints: HintSpec[], role: PinRole) => Promise<ResolvedLesson>;
   /** Where the hints on screen are now, after the learner may have moved code around. */
   onScreen: () => PinSummary[];
   /**
@@ -310,6 +314,7 @@ export class Teacher {
     this.askedFor = [];
     this.ports.chat.reset('');
     this.ports.chat.plan(undefined);
+    this.ports.chat.step(undefined);
     this.ports.chat.hint(0);
     this.ports.chat.status('idle', 'Ready. Type what you want to build');
     this.changed();
@@ -369,6 +374,7 @@ export class Teacher {
     this.shrink = 1;
     this.askedFor = [];
     this.ports.chat.plan(undefined);
+    this.ports.chat.step(undefined);
     // The model may have been changed since the last lesson, so it is given a chance to see again.
     this.showsPictures = true;
   }
@@ -571,7 +577,9 @@ export class Teacher {
         console.warn(`Brain: the reply pinned no hint. ${reply.warnings.join(' ')}`);
       }
       this.hintsSoFar += reply.hints.length;
-      const lesson = await this.ports.pin(reply.hints);
+      // A step takes the screen for itself. An answer to a question or a hint is said beside the step in hand, and the step's markers stay.
+      const role = stepRole(reply, input.hint === true);
+      const lesson = await this.ports.pin(reply.hints, role);
       if (overtaken()) {
         return;
       }
@@ -587,6 +595,13 @@ export class Teacher {
       // step does not always say so in the plan.
       this.plan = withStepInHand(this.plan, reply.text);
       this.ports.chat.plan(this.plan);
+      // What the learner is to do now stays at the top of the panel until the next step; when the project is finished, it goes.
+      const finished = this.plan !== undefined && this.plan.done >= this.plan.steps.length;
+      if (role === 'step') {
+        this.ports.chat.step(stepIn(reply, lesson));
+      } else if (finished) {
+        this.ports.chat.step(undefined);
+      }
       this.history = trimHistory([
         ...this.history,
         { role: 'user', content: input.remember ?? input.text },
@@ -595,7 +610,8 @@ export class Teacher {
       this.turns += 1;
       this.ports.chat.end(id, {
         text: reply.text,
-        hints: [...lesson.hints.map(toCard), ...lesson.lost.map(toWaitingCard)],
+        // A step's places are named on its card at the top of the panel, which stays; cards under the reply would only say it twice, and scroll away. Something said beside the step keeps its cards.
+        hints: role === 'step' ? [] : [...lesson.hints.map(toCard), ...lesson.lost.map(toWaitingCard)],
         state: 'done',
         ...(thought ? { thought } : {}),
       });

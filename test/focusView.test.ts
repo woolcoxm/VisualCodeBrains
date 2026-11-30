@@ -33,7 +33,6 @@ const hint: ResolvedHint = {
   pin: PIN,
   where: 'on',
   markerLine: 10,
-  held: 'let value = load();',
 };
 
 test('the popup shows each place with one line of context, and leaves the rest out', () => {
@@ -134,7 +133,7 @@ test('a label sits after its own line, inside the line, and context lines get no
   assert.match(html, /<button class="jump" data-file="a\.js" data-line="10">Go to line 10<\/button>/);
 });
 
-test('for a hint about a new line, the window marks the empty line it goes on, and says so in plain words', () => {
+test('for a hint about a new line, the window marks the line it hangs on, says which way the new line goes, and shows the empty line it goes on', () => {
   const under: ResolvedHint = {
     ...hint,
     kind: 'task',
@@ -144,20 +143,20 @@ test('for a hint about a new line, the window marks the empty line it goes on, a
     arrows: [],
     pin: { file: 'a.js', line: 8, endLine: 8 },
     where: 'below',
-    markerLine: 9,
+    markerLine: 8,
   };
   const model = buildFocusModel(under, readLines);
-  assert.equal(model.marker.line, 9, 'line 9 is empty, so that is where the new line goes');
-  assert.equal(model.marker.label, 'Add a new line here: save(value)');
-  assert.deepEqual(model.plain, ['The new line goes on line 9, under line 8 of a.js.']);
+  assert.equal(model.marker.line, 8, 'the line the hint hangs on, never in front of the code');
+  assert.equal(model.marker.label, 'New lines go under this one: save(value)');
+  assert.deepEqual(model.plain, ['The new line goes on line 9, the empty line under line 8 of a.js.']);
   const marked = model.blocks.flatMap((block) => block.lines).find((line) => line.ln === 9);
-  assert.equal(marked?.tag, 'Add a new line here: save(value)');
-  // With code already under the line, the new line goes in front of that code.
-  const aboveCode: ResolvedHint = { ...under, pin: { file: 'a.js', line: 9, endLine: 9 }, spots: [{ file: 'a.js', line: 9, endLine: 9 }] };
-  const inFront = buildFocusModel(aboveCode, readLines);
-  assert.equal(inFront.marker.line, 10);
-  assert.equal(inFront.marker.side, 'start');
-  assert.equal(inFront.marker.label, 'Add a new line above this one: save(value)');
+  assert.equal(marked?.tag, 'Type the new line here');
+  // With code already under the line, the new line has to be opened: the window says how.
+  const aboveCode: ResolvedHint = { ...under, pin: { file: 'a.js', line: 9, endLine: 9 }, spots: [{ file: 'a.js', line: 9, endLine: 9 }], markerLine: 9 };
+  const opened = buildFocusModel(aboveCode, readLines);
+  assert.equal(opened.marker.line, 9);
+  assert.equal(opened.marker.label, 'New lines go under this one: save(value)');
+  assert.deepEqual(opened.plain, ['The new line goes on a new line under line 9 of a.js: put the cursor at the end of line 9 of a.js and press Enter.']);
 });
 
 test('outside VS Code the page skips the security policy and brings its own theme', () => {

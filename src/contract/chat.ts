@@ -26,6 +26,36 @@ export interface HintCard {
 /** How a reply from the instructor ended. */
 export type ReplyState = 'done' | 'stopped' | 'failed';
 
+/** A place a step changes, as the step's card names it, with a way to its line. */
+export interface StepPlace {
+  id: string;
+  kind: HintKind;
+  file: string;
+  /** The change itself, in a few words. */
+  title: string;
+  /** How the change sits against its line, and the line, when it could be placed. */
+  where?: Where;
+  line?: number;
+  /** The hint is for a file the learner has yet to create. */
+  newFile?: boolean;
+  /** Why the place could not be found in the file, in plain words, when it could not. */
+  reason?: string;
+}
+
+/**
+ * What the learner is to do now: the step's instruction, whole, from the instructor's
+ * reply. It stays at the top of the panel until the next step, so that it is always in
+ * sight while they type, and never scrolls away with the conversation.
+ */
+export interface StepCard {
+  /** The step's name, from its heading. */
+  title: string;
+  /** The "What to do" part, as the instructor wrote it. */
+  body: string;
+  /** Where the step changes the code, each with a way to its line. */
+  places: StepPlace[];
+}
+
 /** The model's private thinking before a reply, and how long it went on. */
 export interface Thinking {
   text: string;
@@ -97,4 +127,10 @@ export interface ChatPort {
   plan(plan: Plan | undefined): void;
   /** Names the button that asks for a hint by how much of one the learner has had: 0, 1 or 2 so far. */
   hint(level: number): void;
+  /** Shows at the top of the panel what the learner is to do now, in place of the last step. Nothing but another step, or the project being finished, clears it. */
+  step(card: StepCard | undefined): void;
+  /** Says where the places of the step are now, as the learner's edits move their lines. */
+  places(places: { id: string; line?: number }[]): void;
+  /** Draws the learner's eye to Check my work once they have stopped typing: nothing else happens until they press it. */
+  nudge(on: boolean): void;
 }

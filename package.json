@@ -2,7 +2,7 @@
   "name": "brain",
   "displayName": "Brain",
   "description": "A coding instructor that guides you through building a project and pins hints to your code, without ever writing it for you.",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "publisher": "woolc",
   "license": "MIT",
   "repository": {
@@ -52,7 +52,7 @@
       },
       {
         "command": "brain.toggleAutoReview",
-        "title": "Brain: Pause or resume watching for changes",
+        "title": "Brain: Turn looking after a terminal command on or off",
         "icon": "$(debug-pause)"
       },
       {
@@ -83,8 +83,8 @@
         "title": "Brain: I need a hint"
       },
       {
-        "command": "brain.closeCommentsPanel",
-        "title": "Brain: Keep the Comments panel closed"
+        "command": "brain.goToHint",
+        "title": "Brain: Go to the line"
       }
     ],
     "viewsContainers": {
@@ -108,15 +108,19 @@
     "menus": {
       "commandPalette": [
         {
-          "command": "brain.focusHint",
-          "when": "false"
-        },
-        {
           "command": "brain.checkWork",
           "when": "false"
         },
         {
           "command": "brain.askHint",
+          "when": "false"
+        },
+        {
+          "command": "brain.goToHint",
+          "when": "false"
+        },
+        {
+          "command": "brain.focusHint",
           "when": "false"
         }
       ],
@@ -135,13 +139,6 @@
           "command": "brain.endLesson",
           "when": "view == brain.chat",
           "group": "navigation@3"
-        }
-      ],
-      "comments/comment/title": [
-        {
-          "command": "brain.focusHint",
-          "when": "comment =~ /^brain-hint:/",
-          "group": "navigation@1"
         }
       ]
     },
@@ -164,7 +161,7 @@
           "type": "boolean",
           "scope": "application",
           "default": true,
-          "description": "Have the instructor run your program and look at your work on its own after you stop typing, or run a command in the terminal."
+          "description": "When you run a command in the terminal yourself, have the instructor look at what it printed. Typing never brings a look: the step stays on screen until you press Check my work."
         },
         "brain.thinking": {
           "type": "boolean",

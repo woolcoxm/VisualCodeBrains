@@ -31,15 +31,15 @@ speaks the OpenAI request format, including one on your own network.
 </p>
 
 <p align="center">
-  <img src="docs/09-panel-on-the-right.png" alt="VS Code with the Explorer open on the left, the learner's file in the middle, and the Brain panel on the right showing the goal, the steps of the project and the cards for the step's changes" width="92%">
+  <img src="docs/09-panel-on-the-right.png" alt="VS Code with the Explorer open on the left, the learner's file in the middle with line 2 tinted and marked at its end 'New lines go above this one: WindowProc', and the Brain panel on the right with the step's card: Now do this, Step 4 of 25: the function left, a place button reading 'main.cpp, line 2, new lines go above it', and the lines to type on numbered rows" width="92%">
 </p>
 
 **Where the panel is.** Brain opens in the **Secondary Side Bar**, on the right of the
 window: the Explorer on the left, your file in the middle, the instructor on the right, all
 visible at once. So when a step says "click the Explorer button to make a new file", the
-instructions stay in sight. (In the pictures of the lessons below the panel is on the left,
-where it opened in earlier versions.) It can be dragged or moved wherever you like, and
-whenever you come back to it, it is whole.
+instructions stay in sight. (In the pictures of the two lessons below the panel is on the
+left, where it opened in earlier versions, and the markers are as they were then.) It can
+be dragged or moved wherever you like, and whenever you come back to it, it is whole.
 
 ## A lesson, step by step
 
@@ -56,7 +56,7 @@ to see it full size.
   </tr>
   <tr>
     <td valign="top"><b>The first step.</b> You say what you want to build. The instructor lays the project out in steps, which stay at the top of the panel with the step in hand marked, and gives the first one. Every step has the same four parts: <b>What to do</b> (a numbered list that says exactly where the change goes), <b>Why</b>, <b>What each new thing means</b>, and <b>How to check it</b>. The first time something has to be done in VS Code itself, such as creating a file, the step says how, click by click.</td>
-    <td valign="top"><b>The place in your code.</b> The step was: on line 1, replace the print line with <code>for _ in range(5):</code>, and on a new line directly under it, type <code>print("01010101")</code>, indented four spaces. Line 1, the line to change, is marked "Do this: for _ in range(5):", with its note open under it. The new line goes under it, so its marker is on the empty line under line 1, not on line 1 itself, and it says "Add a new line here".</td>
+    <td valign="top"><b>The place in your code.</b> The step was: on line 1, replace the print line with <code>for _ in range(5):</code>, and on a new line directly under it, type <code>print("01010101")</code>, indented four spaces. Line 1, the line to change, is marked "Do this: for _ in range(5):". The new line goes under it, so its marker is on the line under line 1, and it says "Add a new line here". <i>(This picture is from 0.5.0, with a note open under the line. The marker still sits where the change goes, but since 0.7.0 it is at the end of the line it hangs on, there is no note under the line, and the whole step is in the card at the top of the panel.)</i></td>
   </tr>
   <tr>
     <td valign="top"><img src="docs/04-stuck-first-hint.png" alt="The Brain panel with the learner's press of 'I need a hint' and the instructor's reply: look at line 1, focus on the word between the quotes" width="100%"></td>
@@ -74,10 +74,10 @@ After one step that was only half done, that was: "Right: `chars` is now defined
 and the program still runs with a pause. What is left is line 5: it still uses the fixed
 text `"01010101"` three times instead of the new variable."
 
-**And it comes to you.** After you stop typing, the instructor runs the program and looks
-by itself, so there is one reply for each change. When a new step arrives, its line is
-brought into view, and every reply that asks for something to be done ends with Brain's own
-line: "When you have done this, press **Check my work**. Stuck? Press **I need a hint**."
+**And it does not interrupt you.** Nothing happens while you type: the step stays at the
+top of the panel until you press **Check my work**. When a new step arrives, its line is
+brought into view, and every step ends with Brain's own line: "When you have done this,
+press **Check my work**. Stuck? Press **I need a hint**."
 
 Nobody sat at the keyboard for these pictures. The learner was played by a model that was
 told to do exactly what the instructor said and nothing more, so that a whole lesson could
@@ -165,21 +165,43 @@ it, is in [docs/doom-lesson.md](docs/doom-lesson.md); the program is
   lines around your latest change; earlier turns are kept by size. The instructor can ask
   to see a file whole before it answers.
 
-## Hints point at the place of the change
+## The step stays in sight, and the editor shows where
 
-A hint hangs on a line of your code and says where the change goes: on that line, on a new
-line above it, or on a new line under it. The line you will work on is tinted, and a short
-label beside it says in plain words what to do there: "Do this: …", "Fix this: …", "Add a
-new line here: …", "Add a new line above this one: …". Under the line, a note holds the
-whole instruction, with **Show me** and **Done: check my work**. Once you have typed on
-that line, the label becomes "Added. Press Check my work."
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/10-typing-before.png" alt="Before: nine seconds after one keypress, a run terminal has opened at the bottom with compiler errors, the panel shows a card saying the program stopped with an error and is Thinking, the buttons are greyed out and a red Stop button shows" width="100%"></td>
+    <td width="50%" valign="top"><img src="docs/11-typing-after.png" alt="After: sixteen seconds after the same keypress, the empty line has opened above the marked line, the marker has followed the line, the card with the whole step is still at the top of the panel, no terminal, and every button works" width="100%"></td>
+  </tr>
+  <tr>
+    <td valign="top"><b>Before (0.6.1): one keypress, nine seconds of silence.</b> Brain compiled the half-typed line, printed four errors, put a card about them in the panel, disabled <b>Check my work</b> and <b>I need a hint</b>, and turned on a red <b>Stop</b> button. It did this ten times while ten lines were typed.</td>
+    <td valign="top"><b>Now: the same keypress, sixteen seconds of silence.</b> Nothing has happened. The step is still at the top of the panel, the marker has followed its line down, and every button works. The same replay now ends with zero replies while typing.</td>
+  </tr>
+</table>
 
-The hint is found again by the text of its line, not by its number, so it stays with its
-line when you add or remove lines above it.
+The replay is of one step of a real lesson, typed a character at a time with a pause before every line, the way a learner who reads the instruction types. It is kept because nothing else showed this: the stand-in learner used for whole lessons wrote each change to the file in one go, and so never paused inside a step.
+
+**Now do this** sits at the top of the Brain panel and stays there until the next step: the
+step's instructions exactly as the instructor wrote them, with the lines to type each on a
+numbered row of its own, and under them a button for each place the step changes, such as
+"▲ main.cpp · line 2 · new lines go above it". Press it and your cursor is where the change
+starts: at the very start of the line when new lines go above it, at its end when they go
+under it. Nothing is typed for you. As you add lines, the number on the button follows the
+line.
+
+In the editor, that line is tinted, a small arrow or sign sits beside its line number, and
+a short label at the end of the line says which way the change goes: "New lines go above
+this one: …", "New lines go under this one: …", "Do this: …", "Fix this: …". Nothing is ever
+put in front of your code or between the lines, since both read as if they were part of the
+file. Hover over a marked line for the instruction for that place, with **Go to the line**,
+**Show me** and **Done: check my work**.
+
+The marker follows its line while you type, and nothing about it changes: the label is the
+instruction, and you still need it halfway through a step. The whole of the instructor's
+reply stays in the conversation below, to read once.
 
 Hints come in six kinds, each with its own colour: **Do this**, **Fix this**, **A better
 way**, **Not safe**, **Think about**, and **What this does**. A hint for a file that does not
-exist yet waits in the panel, with how to make the file, until you have made it.
+exist yet is on the step's card, with how to make the file, until you have made it.
 
 ## When you are stuck
 
@@ -198,13 +220,18 @@ The count starts again with each new step.
   <img src="docs/05-stuck-clearer-hint.png" alt="The Brain panel with the learner's press of 'A clearer hint' and the instructor's reply, which says that line 1 still prints a normal word and what should be there instead" width="46%">
 </p>
 
-## It looks by itself
+## It never interrupts you
 
-After you stop typing (eight seconds, so that a pause to read the step is not taken for
-having finished), or when a command finishes in the terminal, the instructor runs your
-program and looks at your work, and answers once. It is shown exactly which lines you
-changed since its last look, so it talks about what you really did. The pause button at the
-top of the panel switches this off; then press **Check my work** when you want a look.
+While you type, nothing happens: no run, no reply, no marker moved. A beginner pauses
+between every line of a step to read the instruction, and an instructor that looked after
+eight seconds of silence told one learner her half-typed line was wrong, ten times over for
+ten lines. After you have made a start on the step and then stop for fifteen seconds,
+**Check my work** is pointed out, and that is all. When you press it, Brain saves your open
+files, runs the program, and the instructor looks and answers once. It is shown exactly
+which lines you changed since its last look, so it talks about what you really did.
+
+The pause button at the top of the panel turns on or off only the look after a command you
+run in the terminal yourself.
 
 ## It runs your program
 
@@ -327,22 +354,19 @@ The address and the model end up in the settings `brain.apiUrl` and `brain.model
 - Type what you want to build and press **Enter**.
 - If you already have code, you can instead choose **Check my work** right away: the
   instructor runs it, looks at it, says what it notices, and asks what you are building.
-- Do what the step says. When you stop typing, the instructor runs the program and looks by
-  itself. **Check my work** asks for a look at once.
-- **Next step** moves on when you have finished a step and nothing happened by itself.
+- Do what the step at the top of the panel says. Press the place button under it to put
+  your cursor where the change starts. Nothing happens while you type.
+- When the step is done, press **Check my work**: the program is run, and the instructor
+  looks and answers once. **Next step** moves on without asking for a look at the work.
 - **I need a hint** asks for a hint: three presses, each saying more, as described above.
+  The step stays where it is while the hint is answered.
 - **Stop** drops a reply that is taking too long.
-- Hover a marked line and choose **Show me** to see the places a hint connects. **Show me**
-  on a hint's card, or in the note under the line, does the same.
+- Hover a marked line for its instruction and **Show me**, which opens the places a hint
+  connects in a window of their own.
 - Paste a screenshot into the chat, drop an image on it, or choose the paperclip, to show
   the instructor anything Brain cannot open by itself.
 - The conversation is kept with the project folder and comes back when you reopen it.
-  **End the lesson**, one of the buttons at the top of the panel, clears it and the hints.
-
-One tip. Brain's notes under lines are comments to VS Code, so VS Code opens its own
-Comments panel at the bottom when it sees them. It lists the same hints and can simply be
-closed. To stop it opening on its own, run **Brain: Keep the Comments panel closed** from
-the Command Palette; Brain tells you so the first time it pins a hint.
+  **End the lesson**, one of the buttons at the top of the panel, clears it and the markers.
 
 ## Settings
 
@@ -350,7 +374,7 @@ the Command Palette; Brain tells you so the first time it pins a hint.
 |---|---|---|
 | `brain.apiUrl` | | The address of the model service, including its version path. Set it with **Choose the model**. |
 | `brain.model` | | The name of the model to ask, as the service writes it. |
-| `brain.autoReview` | `true` | After you stop typing, or run a command in the terminal, have the instructor run your program and look at your work by itself. |
+| `brain.autoReview` | `true` | When you run a command in the terminal yourself, have the instructor look at what it printed. Typing never brings a look: the step stays on screen until you press **Check my work**. |
 | `brain.thinking` | `true` | Let the model think before answering. Replies take longer but can be much better: without it, one model blamed a bug that did not exist. The thinking is shown live while it goes on. Switch it off for a quicker, shallower reply. |
 | `brain.vision` | `true` | Show the instructor a picture of your page with each look at your work, so that it can see what you see. A picture you paste in is sent whatever this is set to. |
 | `brain.pageAddress` | | Where your page is shown when it runs on a server of its own, such as `http://localhost:3000`. Leave it empty for Brain to open the HTML file in your project itself. |
@@ -456,6 +480,18 @@ This is an early version.
 - The final game of the lesson above is a first Doom clone, not the game: one room of a map,
   one enemy that can be shot, one that cannot, no doors, no weapons to pick up, and no end
   when your own health reaches 0. The instructor said so itself when it closed the lesson.
+- **What happens while a learner types** was badly wrong until 0.7.0, and was found only
+  when a learner used Brain on their own: the stand-in learner used for the lessons above
+  wrote each change in one go and never paused inside a step. It is verified now by a replay
+  of one real step, typed the way a person types it, against a stand-in instructor with that
+  lesson's words (`BRAIN_REPLAY=1`). A whole lesson with a real model, typed that way, has
+  not been run yet.
+- The instructor's words name lines by number ("on line 13"), and those numbers are right
+  only when the reply arrives. The place buttons on the step's card come from the markers,
+  and follow the lines: trust them for where, and the words for what.
+- The panel opens at the width VS Code gives the Secondary Side Bar, which is narrow. Drag
+  its edge to make it wider. A long step scrolls inside its card, so that it never takes the
+  whole panel.
 - It is not on the Marketplace yet. Install it from the release file.
 
 Problems and ideas are welcome in [Issues](https://github.com/woolcoxm/VisualCodeBrains/issues).

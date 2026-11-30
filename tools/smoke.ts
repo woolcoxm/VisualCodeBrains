@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { startMockModel, type MockModel } from '../support/mockModel';
+import { replayReply } from '../demo/scenario';
 import { firstRequestLooksRight, MOCK_MODEL, mockReply } from '../support/mockLesson';
 
 /**
@@ -23,6 +24,11 @@ import { firstRequestLooksRight, MOCK_MODEL, mockReply } from '../support/mockLe
  * With BRAIN_PROJECT_DIR naming a folder and BRAIN_CONTINUE=1, the lesson goes on from
  * where an earlier run left it, in that folder.
  *
+ * With BRAIN_REPLAY=1 it replays one step of a real lesson (demo/replay.ts) with a learner
+ * that types like a person, against a stand-in instructor that answers with that lesson's
+ * words, so that what Brain does to a step while it is typed can be seen and photographed.
+ * Nothing needs a model service for it.
+ *
  * The exit code is 1 when anything failed or the run never finished.
  */
 
@@ -31,8 +37,10 @@ const LIVE = process.env.BRAIN_LIVE === '1';
 const INSTALLED = process.env.BRAIN_INSTALLED === '1';
 /** Run the scripted lesson for pictures, rather than the check. */
 const DEMO = process.env.BRAIN_DEMO === '1';
+/** Replay one step of a real lesson as it is typed, for pictures. */
+const REPLAY = process.env.BRAIN_REPLAY === '1';
 const project = path.join(__dirname, '..', '..');
-const resultFile = path.join(project, 'build', DEMO ? 'demo-result.txt' : 'smoke-result.txt');
+const resultFile = path.join(project, 'build', DEMO || REPLAY ? 'demo-result.txt' : 'smoke-result.txt');
 /**
  * With BRAIN_PROJECT_DIR naming a folder, the learner's project lives there for good, and VS Code's
  * own state for the run lives beside it: a lesson can then be picked up where it stood
@@ -46,8 +54,8 @@ const PROFILE = process.env.BRAIN_PROFILE ? path.resolve(process.env.BRAIN_PROFI
 const scratch = PROFILE ?? (PROJECT_DIR ? path.join(os.tmpdir(), 'brain-project-vscode') : path.join(os.tmpdir(), `brain-smoke-${process.pid}`));
 /** With BRAIN_HOLD_SECONDS set, the window stays open on a known picture for that long at the end. */
 const HOLD_MS = Number(process.env.BRAIN_HOLD_SECONDS ?? 0) * 1000;
-/** A lesson for a big project can run for hours, in stretches. The plain check builds and starts programs, so it has four minutes. */
-const TIMEOUT_MS = DEMO ? 4 * 3_600_000 : (LIVE ? 420_000 : 240_000) + HOLD_MS;
+/** A lesson for a big project can run for hours, in stretches. The plain check builds and starts programs, so it has four minutes; a step typed like a person takes up to half an hour. */
+const TIMEOUT_MS = DEMO ? 4 * 3_600_000 : REPLAY ? 1_800_000 : (LIVE ? 420_000 : 240_000) + HOLD_MS;
 
 function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -87,14 +95,23 @@ async function main(): Promise<void> {
   // A learner's project: the sample program on its own, so that what happens is about it and
   // nothing else. The scripted lesson starts from an empty folder, as a new project would,
   // or from the folder it lives in for good.
-  const learner = PROJECT_DIR ?? path.join(scratch, DEMO ? 'snake-game' : 'project');
+  const learner = PROJECT_DIR ?? path.join(scratch, DEMO ? 'snake-game' : REPLAY ? 'replay' : 'project');
   mkdirSync(path.join(learner, 'sample'), { recursive: true });
-  if (!DEMO) {
+  if (!DEMO && !REPLAY) {
     copyFileSync(path.join(project, 'sample', 'todo.js'), path.join(learner, 'sample', 'todo.js'));
+  }
+  if (REPLAY) {
+    // Pictures of an earlier replay are not pictures of this one.
+    const earlier = path.join(project, 'build', 'demo');
+    for (const name of existsSync(earlier) ? readdirSync(earlier).filter((name) => /^shot-\d+\.(png|done)$/.test(name)) : []) {
+      rmSync(path.join(earlier, name), { force: true });
+    }
   }
 
   // The extension reads the model's address from the environment first, and hands it down to VS Code.
-  const mock = LIVE || INSTALLED || DEMO ? undefined : await startMockModel(mockReply, { key: 'test-key' });
+  const mock = REPLAY
+    ? await startMockModel(replayReply, { key: 'test-key', delay: (call) => (call === 0 ? 0 : 20_000) })
+    : LIVE || INSTALLED || DEMO ? undefined : await startMockModel(mockReply, { key: 'test-key' });
   if (INSTALLED && !LIVE) {
     process.env.BRAIN_NO_LESSON = '1';
   }
@@ -137,7 +154,7 @@ async function main(): Promise<void> {
     `--extensions-dir=${path.join(scratch, 'extensions')}`,
     // The project's working copy, or the copy that was installed in VS Code.
     `--extensionDevelopmentPath=${developmentPath}`,
-    `--extensionTestsPath=${path.join(project, 'out', DEMO ? 'demo' : 'smoke', 'run.js')}`,
+    `--extensionTestsPath=${path.join(project, 'out', DEMO || REPLAY ? 'demo' : 'smoke', REPLAY ? 'replay.js' : 'run.js')}`,
     learner,
   ];
   const commandLine = `"${launcher}" ${args.join(' ')}`;
@@ -187,7 +204,7 @@ async function main(): Promise<void> {
       await pause(30_000);
       closeWindow(child);
     }
-    if (mock) {
+    if (mock && !REPLAY) {
       console.log(standInSummary(mock));
     }
     // The window closes a moment after it writes its result; give VS Code time to let go of its files.

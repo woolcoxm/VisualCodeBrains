@@ -9,6 +9,13 @@ export type HintKind = 'task' | 'explain' | 'bug' | 'better-way' | 'security' | 
 export type Where = 'on' | 'above' | 'below' | 'file';
 
 /**
+ * What a reply's hints are to the step in hand: the step itself, which takes the screen
+ * for its own, or something said beside the step (an answer to a question, a hint), which
+ * is added to the step's markers and leaves them where they are.
+ */
+export type PinRole = 'step' | 'note';
+
+/**
  * A place in the code that a hint points at, written so that it survives edits:
  * it is found by the text on the line, not by the line number.
  */
@@ -86,8 +93,6 @@ export interface ResolvedHint {
   pin: Spot;
   /** How the change sits against that line. */
   where: Where;
-  /** The line the learner works on, as worked out when the hint was placed: the line to change, or the empty line a new line goes on. */
+  /** The line the marker sits on, as worked out when the hint was placed: the line the hint hangs on. */
   markerLine: number;
-  /** What the line the change is for holds, as it was when the hint was last matched. */
-  held: string;
 }

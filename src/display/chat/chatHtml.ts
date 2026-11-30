@@ -1,6 +1,6 @@
 import type { Plan } from '../../contract/plan';
 import { progressOf } from '../../contract/plan';
-import type { ChatItem, HintCard } from '../../contract/chat';
+import type { ChatItem, HintCard, StepCard, StepPlace } from '../../contract/chat';
 import { KINDS } from '../../contract/kinds';
 import { isToDo } from '../../contract/place';
 import { escapeHtml } from '../highlight';
@@ -50,7 +50,9 @@ export function renderChatPage(options: ChatPageOptions): string {
     '<span id="status-text"></span>',
     '<button class="link" data-action="configure" hidden>Choose the model</button>',
     '</div>',
-    '<section class="project" id="project" hidden></section>',
+    '<section class="project open" id="project" hidden></section>',
+    // What the learner is to do now stays here, above the conversation, until the next step.
+    '<section class="step" id="step" hidden></section>',
     '</header>',
     '<main class="thread" id="thread" aria-live="polite"></main>',
     '<footer class="composer">',
@@ -98,10 +100,71 @@ export function renderPlan(plan: Plan | undefined): string {
     return `<li class="${state}"><span class="mark">${state === 'done' ? '&#10003;' : state === 'now' ? '&#9679;' : '&#9675;'}</span>${escapeHtml(step)}</li>`;
   });
   const finished = plan.done >= plan.steps.length;
+  // The steps fold away under their heading, since the step in hand is what matters once there is one.
   return '<div class="project-head"><b>Your project</b><span class="quiet">' +
-    (finished ? 'Finished' : progressOf(plan)) + '</span></div>' +
+    (finished ? 'Finished' : progressOf(plan)) + '</span>' +
+    '<button class="link plan-toggle" data-action="toggle-plan" title="Show or hide the steps of the project">Steps</button></div>' +
     `<ul class="steps">${earlier}${rows.join('')}${later}</ul>`;
 }
+
+/**
+ * The step in hand, kept at the top of the panel until the next step: what to do, exactly
+ * as the instructor wrote it, and for each place it changes a button that takes the cursor
+ * there. The line numbers are brought up to date as the learner's edits move them.
+ */
+export function renderStep(card: StepCard): string {
+  const places = card.places.map((place, index) => renderPlace(place, card.places.length > 1 ? index + 1 : 0)).join('');
+  // The places come first, under the title: a long instruction makes the card scroll, and the way to the line must stay in sight.
+  return '<div class="step-head"><span class="kicker">Now do this</span><h3>' + escapeHtml(card.title) + '</h3></div>' +
+    (places ? `<div class="step-places">${places}</div>` : '') +
+    `<div class="step-body">${renderStepBody(card.body)}</div>` +
+    '<div class="step-done">When you have done this, press <b>Check my work</b>. Stuck? Press <b>I need a hint</b>.</div>';
+}
+
+/**
+ * The step's instruction: its words as Markdown, and the lines to type each on a row of
+ * its own with a number in front. In the narrow panel a long line wraps, and a row that
+ * has no number in front of it is plainly the rest of the one above, not another line.
+ */
+export function renderStepBody(body: string): string {
+  const out: string[] = [];
+  const fence = /```[^\n]*\n([\s\S]*?)(?:```|$)/g;
+  let last = 0;
+  for (let match = fence.exec(body); match; match = fence.exec(body)) {
+    const before = body.slice(last, match.index).trim();
+    if (before) {
+      out.push(renderChatMarkdown(before));
+    }
+    out.push(renderCodeRows(match[1].replace(/\n$/, '')));
+    last = fence.lastIndex;
+  }
+  const after = body.slice(last).trim();
+  if (after) {
+    out.push(renderChatMarkdown(after));
+  }
+  return out.join('');
+}
+
+/** Lines to type, one row each, numbered. */
+function renderCodeRows(code: string): string {
+  const rows = code.split('\n').map((line, index) =>
+    `<div class="cl"><span class="no">${index + 1}</span><span class="tx">${escapeHtml(line) || ' '}</span></div>`).join('');
+  return `<div class="code-rows">${rows}</div>`;
+}
+
+/** One place a step changes: a button that puts the cursor where the change starts. Its line is named where the panel can bring it up to date. */
+function renderPlace(place: StepPlace, number: number): string {
+  const waiting = place.newFile === true || place.line === undefined;
+  const file = escapeHtml(place.file.split('/').pop() ?? place.file);
+  const sign = place.where === 'above' ? '▲' : place.where === 'below' ? '▼' : place.where === 'on' ? '●' : '◦';
+  const how = place.where === 'above' ? 'new lines go above it' : place.where === 'below' ? 'new lines go under it' : place.where === 'on' ? 'change this line' : 'look at this line';
+  return `<button class="place" data-action="goto" data-hint="${escapeHtml(place.id)}" data-place="${escapeHtml(place.id)}" data-file="${escapeHtml(file)}" data-how="${escapeHtml(how)}" title="Put the cursor there"${waiting ? ' disabled' : ''}>` +
+    `<span class="number">${number || ''}</span><span class="sign" data-kind="${place.kind}">${sign}</span>` +
+    `<span class="where">${waiting ? (place.newFile ? `the file ${file} is not there yet` : escapeHtml(place.reason ?? 'this place is not in the file right now')) : `${file} · line ${place.line}`}</span>` +
+    `<span class="how">${place.newFile ? HOW_TO_MAKE_A_FILE : waiting ? '' : how}</span></button>`;
+}
+
+const HOW_TO_MAKE_A_FILE = 'To make it: at the top of the bar on the left, click the Explorer icon (two sheets of paper), then choose New File..., type the name and press Enter.';
 
 /** One message as a whole element. Sending it again with the same id replaces the earlier one. */
 export function renderChatItem(item: ChatItem): string {

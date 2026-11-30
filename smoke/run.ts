@@ -257,19 +257,22 @@ export async function run(): Promise<void> {
       await expectSoon(() => pinnedLines(app).join(',') === before.join(','), () => `pins did not come back: ${pinnedLines(app)} instead of ${before}`);
     });
 
-    await check('a rewritten line takes its hint off the screen, and undo brings it back', async (app) => {
+    await check('a rewritten line keeps its hint on that line, and so does undo', async (app) => {
       const editor = sampleEditor();
       const hint = app.brain.pinned.find((candidate) => candidate.id === 'shorter-not-done');
       expect(hint, 'the hint "shorter-not-done" is not pinned');
-      const pinned = (): boolean => app.brain.pinned.some((candidate) => candidate.id === 'shorter-not-done');
-      await editor.edit((builder) => builder.replace(editor.document.lineAt(hint.pin.line - 1).range, '// rewritten by the smoke test'));
-      await expectSoon(() => !pinned(), () => 'the hint is still pinned after its line was rewritten');
-      expect(app.brain.misplaced.some((candidate) => candidate.id === 'shorter-not-done'), 'the dropped hint was not reported');
+      const line = hint.pin.line;
+      // The learner is changing the very line the hint is about: that is the step, and the hint must not vanish under their hands.
+      await editor.edit((builder) => builder.replace(editor.document.lineAt(line - 1).range, '// rewritten by the smoke test'));
+      await expectSoon(() => editor.document.lineAt(line - 1).text.startsWith('// rewritten'), () => 'the line was not rewritten');
+      const still = app.brain.pinned.find((candidate) => candidate.id === 'shorter-not-done');
+      expect(still?.pin.line === line, `the hint moved or went: ${still?.pin.line} instead of ${line}`);
+      expect(still?.markerLine === line, 'its marker is not on the line');
       await undoLastEdit();
-      await expectSoon(pinned, () => 'the hint did not come back after undo');
+      await expectSoon(() => app.brain.pinned.find((candidate) => candidate.id === 'shorter-not-done')?.pin.line === line, () => 'the hint did not come back with its line after undo');
     });
 
-    await check('a hint for a new line marks the empty line it goes on, and stays on that line once the learner types on it', async (app) => {
+    await check('a hint for a new line marks the line it hangs on, at its end, and follows that line as the learner types above it', async (app) => {
       const place = (id: string, text: string, where: 'above' | 'below'): Lesson['hints'][number] =>
         ({ id, kind: 'task', title: 'const next = 1;', body: 'Somewhere near.', spots: [{ file: SAMPLE_FILE, text, where }] });
       await app.brain.pin({ title: 'Places', hints: [
@@ -279,15 +282,19 @@ export async function run(): Promise<void> {
         place('end', 'printTodos(todos);', 'below'),
       ] });
       const marked = (): string => app.brain.pinned.map((hint) => `${hint.id}:${hint.markerLine}`).join(' ');
-      // The editor counts the empty line after the last line break, so the last line of this file is line 56.
-      expect(marked() === 'under:7 over:7 front:16 end:56', `marked lines: ${marked()}`);
+      // Each marker is on the line the hint hangs on, never on the line under or above it and never in front of the code.
+      expect(marked() === 'under:6 over:8 front:15 end:55', `marked lines: ${marked()}`);
       await picture('smoke-places.png');
-      // The learner types on the empty line under the first one: the marker stays on that line, and does not jump back to the line above.
+      // Enter at the very start of the first line: every line goes down one, and so does every marker.
+      await sampleEditor().edit((builder) => builder.insert(new vscode.Position(0, 0), '\n'));
+      await expectSoon(() => marked() === 'under:7 over:9 front:16 end:56', () => `marked lines after Enter: ${marked()}`);
+      // Typing on a marked line changes what it holds, not where it is: nothing is lost for having been typed on.
       await sampleEditor().edit((builder) => builder.insert(new vscode.Position(6, 0), '// typed by the smoke test'));
-      await expectSoon(() => marked() === 'under:7 over:7 front:16 end:56', () => `marked lines after typing: ${marked()}`);
+      await expectSoon(() => marked() === 'under:7 over:9 front:16 end:56', () => `marked lines after typing: ${marked()}`);
       await picture('smoke-typed.png');
       await undoLastEdit();
-      await expectSoon(() => marked() === 'under:7 over:7 front:16 end:56', () => `marked lines after undo: ${marked()}`);
+      await undoLastEdit();
+      await expectSoon(() => marked() === 'under:6 over:8 front:15 end:55', () => `marked lines after undo: ${marked()}`);
       await app.brain.openLesson(sampleLesson);
     });
 
@@ -388,10 +395,12 @@ async function lessonSteps(check: Check, report: string[], save: (state: string)
     if (!LIVE) {
       expect(first.text === MOCK_FIRST_TEXT, 'the first reply is not in the conversation');
       expect(pinnedTitles(app) === MOCK_FIRST_PINNED, `pinned: ${pinnedTitles(app)}`);
-      expect(first.hints.some((card) => card.title === MOCK_WAITING_TITLE && card.line === undefined),
-        'the hint about a file that does not exist yet is not waiting in the chat');
+      // A hint for a file that is not there yet waits on the step's card, which says how to make the file.
+      const waiting = app.chat.stepCard?.places.find((place) => place.title === MOCK_WAITING_TITLE);
+      expect(waiting?.line === undefined && waiting?.newFile === true, 'the hint about a file that does not exist yet is not waiting on the step');
+      expect(app.chat.stepCard?.title === 'Do this' && app.chat.stepCard.body.includes('**Add the done command**'), `the step is not shown whole: ${JSON.stringify(app.chat.stepCard)}`);
     }
-    return `${app.brain.pinned.length} hint(s) pinned, ${first.hints.filter((card) => card.line === undefined).length} waiting`;
+    return `${app.brain.pinned.length} hint(s) pinned, ${app.chat.stepCard?.places.filter((place) => place.line === undefined).length} waiting`;
   });
   if (LIVE && firstReply) {
     report.push('', 'What the instructor said first:', indented(firstReply), '');
@@ -420,36 +429,46 @@ async function lessonSteps(check: Check, report: string[], save: (state: string)
   });
 
   let secondReply = '';
-  await check('editing a file makes the instructor look again by itself', async (app) => {
+  await check('editing a file does not make the instructor look: the step stays until Check my work, and its markers follow their lines', async (app) => {
     const before = app.teacher.turnCount;
+    const marked = (): string => app.brain.pinned.map((hint) => `${hint.id}@${hint.pin.line}`).join(' ');
+    const step = marked();
     await sampleEditor().edit((builder) => builder.insert(new vscode.Position(0, 0), '// a line added by the smoke test\n'));
-    await settled(app, before + 1, 'the instructor to look at the edit', TURN_TIMEOUT_MS + 15_000);
+    // Longer than the pause after which Check my work is pointed out, and nothing else happens.
+    await pause(10_000);
+    expect(app.teacher.turnCount === before && !app.teacher.thinking, 'the instructor looked at the edit by itself');
+    const moved = step.replace(/@(\d+)/g, (_whole, line: string) => `@${Number(line) + 1}`);
+    expect(marked() === moved, `the step's markers after the edit: ${marked()} instead of ${moved}`);
+    await app.chat.reveal();
+    await pause(1500);
+    await picture('smoke-stays.png');
+    // The learner asks for the look, and only then is the program run and the reply made.
+    await app.teacher.check();
+    await settled(app, before + 1, 'the reply to Check my work');
     const after = replies(app).at(-1);
     secondReply = after?.text ?? '';
     expect(after?.state === 'done', `the second reply did not arrive: ${after?.error ?? after?.state}`);
     if (!LIVE) {
-      expect(pinnedTitles(app) === MOCK_LATER_PINNED, `pinned after the edit: ${pinnedTitles(app)}`);
+      expect(pinnedTitles(app) === MOCK_LATER_PINNED, `pinned after the check: ${pinnedTitles(app)}`);
     }
-    await app.chat.reveal();
-    await pause(1500);
     await picture('smoke-lesson.png');
     await setAutomaticLooks(false);
     await undoLastEdit();
-    return `${app.brain.pinned.length} hint(s) pinned after the edit`;
+    return `${app.brain.pinned.length} hint(s) pinned after the check`;
   });
   if (LIVE && secondReply) {
     report.push('', 'What the instructor said after the edit:', indented(secondReply), '');
     save('RUNNING');
   }
 
-  await check('a button asks the instructor for a reply, and so does the note under a line', async (app) => {
+  await check('a button asks the instructor for a reply, and so does the hover over a marked line', async (app) => {
     const before = app.teacher.turnCount;
     await app.teacher.check();
     await settled(app, before + 1, 'the reply to the button');
     expect(replies(app).at(-1)?.state === 'done', `the reply did not arrive: ${replies(app).at(-1)?.error}`);
     expect(app.chat.conversation.some((item) => item.kind === 'learner' && item.action && item.text === 'Check my work'),
       'the press is not in the conversation');
-    // The note under a marked line offers the same thing as a link, which runs this command.
+    // The hover over a marked line offers the same thing as a link, which runs this command.
     const again = app.teacher.turnCount;
     await vscode.commands.executeCommand('brain.checkWork');
     await settled(app, again + 1, 'the reply to the note');

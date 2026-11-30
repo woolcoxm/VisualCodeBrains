@@ -18,7 +18,13 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
     /** The steps of the project, as drawn by the extension. */
     | { type: 'plan'; html: string }
     /** Names the button that asks for a hint, by how many hints the learner has had on this step. */
-    | { type: 'hint'; label: string; level: number };
+    | { type: 'hint'; label: string; level: number }
+    /** What the learner is to do now, at the top of the panel until the next step. Nothing, when the step is cleared. */
+    | { type: 'step'; html: string }
+    /** Where the places of the step are now, as the learner's edits move their lines. */
+    | { type: 'places'; places: { id: string; line?: number }[] }
+    /** Draws the learner's eye to Check my work, or stops doing so. */
+    | { type: 'nudge'; on: boolean };
 
   interface Outgoing {
     type: string;
@@ -36,11 +42,15 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
   const attachmentPicture = must(document.getElementById('attachment-picture')) as HTMLImageElement;
   const pictureFile = must(document.getElementById('picture-file')) as HTMLInputElement;
   const project = must(document.getElementById('project'));
+  const step = must(document.getElementById('step'));
   const hintButton = must(document.querySelector<HTMLButtonElement>('[data-action="hint"]'));
   const nextButton = must(document.querySelector<HTMLButtonElement>('[data-action="next"]'));
 
   /** Whether a lesson is under way. Until it is, the buttons that depend on a step cannot do anything. */
   let started = false;
+
+  /** Whether the learner has opened the list of the project's steps themselves: then it is not folded away under a new step. */
+  let stepsOpened = false;
 
   /** A picture waiting to be sent with the next words, as its own address. */
   let pendingPicture: string | undefined;
@@ -181,6 +191,10 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
     const action = button.dataset.action;
     if (action === 'send') {
       send();
+    } else if (action === 'toggle-plan') {
+      // The steps of the project fold away under their heading; only the step in hand has to stay in sight.
+      project.classList.toggle('open');
+      stepsOpened = project.classList.contains('open');
     } else if (action === 'pick') {
       pictureFile.click();
     } else if (action === 'detach') {
@@ -189,6 +203,8 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
       post({ type: 'open', file: button.dataset.file, line: button.dataset.line ? Number(button.dataset.line) : undefined });
     } else if (action === 'focus') {
       post({ type: 'focus', hint: button.dataset.hint });
+    } else if (action === 'goto') {
+      post({ type: 'goto', hint: button.dataset.hint });
     } else if (action) {
       post({ type: action });
     }
@@ -243,6 +259,38 @@ declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
       }
     } else if (message.type === 'hint') {
       setHint(message.label, message.level);
+    } else if (message.type === 'step') {
+      // A step stays at the top until the next one: it is what the learner follows while they type, and it must not scroll away.
+      step.innerHTML = message.html;
+      step.hidden = message.html === '';
+      if (message.html && !stepsOpened) {
+        project.classList.remove('open');
+      }
+      thread.scrollTop = thread.scrollHeight;
+    } else if (message.type === 'places') {
+      // The learner's edits move the lines; each place then names the line it is on now.
+      for (const place of message.places) {
+        const button = step.querySelector<HTMLButtonElement>(`[data-place="${place.id}"]`);
+        if (!button) {
+          continue;
+        }
+        const where = button.querySelector<HTMLElement>('.where');
+        const how = button.querySelector<HTMLElement>('.how');
+        const file = button.dataset.file ?? '';
+        const waiting = place.line === undefined;
+        button.disabled = waiting;
+        if (where) {
+          where.textContent = waiting ? `the file ${file} is not there yet` : `${file} · line ${place.line}`;
+        }
+        if (how) {
+          how.textContent = waiting
+            ? 'To make it: at the top of the bar on the left, click the Explorer icon (two sheets of paper), then choose New File..., type the name and press Enter.'
+            : button.dataset.how ?? '';
+        }
+      }
+    } else if (message.type === 'nudge') {
+      // Nothing happens by itself when the learner stops typing: only Check my work asks for a look, so it is pointed out.
+      document.body.classList.toggle('nudge', message.on);
     }
   });
 

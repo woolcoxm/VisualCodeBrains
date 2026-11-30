@@ -3,6 +3,68 @@
 Changes are noted here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] - 2026-11-30
+
+The step stays on screen until you say you are done, and Brain never interrupts you while
+you type.
+
+### What was wrong
+
+A learner typing a ten-line step paused to read the instruction. Eight seconds of silence
+was enough for Brain to decide they had finished: it compiled the half-typed line, wrote a
+new reply about the error, and moved every marker. In a replay of that step, typed a
+character at a time with a pause before every line, Brain did this **ten times for ten
+lines**, and ended with the marker on a finished line, saying "the rest of the first line,
+then the nine lines of the body". The instruction itself was never on screen: the panel
+showed the end of the reply, and the editor had a short label in front of the code and a
+box under the line. The stand-in learner used until then wrote each change to the file in
+one go, so none of this could be seen.
+
+### Changed
+
+- **It never interrupts you.** Nothing happens while you type: no run, no reply, no marker
+  moved. After you have made a start on the step and then stop for fifteen seconds,
+  **Check my work** is pointed out, and that is all. When you press it, the program is run
+  and the instructor looks and answers once.
+- **Now do this.** The step's instruction, exactly as the instructor wrote it, sits at the
+  top of the panel and stays there until the next step: the lines to type each on a
+  numbered row of its own, so that a long line which wraps is not taken for two lines.
+- **Go to the line.** Under the title of the step is a button for each place the step
+  changes, such as "▲ main.cpp · line 2 · new lines go above it". It puts the cursor where
+  the change starts: at the very start of the line when new lines go above it, at its end
+  when they go under it. Nothing is typed and nothing is changed. The number follows the
+  line as you add lines above it.
+- **Markers follow their line through your typing**, the way a breakpoint does, instead of
+  being looked for again by the text of the line: a hint about a line that is to be changed
+  could not be found again once you had started on it. The marker does not change while you
+  type, and no longer switches to "Added" on your first keystroke: it is the instruction,
+  and you still need it halfway through a step.
+- **Nothing is put in front of your code or between the lines.** The marker sits at the
+  end of its line and says which way the change goes ("New lines go above this one: …",
+  "New lines go under this one: …", "Do this: …", "Fix this: …"), with a small arrow or
+  sign beside the line number. Hover over a marked line for the instruction for that
+  place, with **Go to the line**, **Show me** and **Done: check my work**.
+- **A question or a hint never replaces the step.** An answer to a question, or a hint,
+  is shown beside the step, and the step's own markers stay where they were.
+- **The list of the project's steps folds to one line** ("Your project · Step 4 of 25"),
+  since the step in hand is what has to stay in sight.
+- The setting `brain.autoReview` now governs only the look after a command you run in the
+  terminal yourself; its button at the top of the panel is named for that.
+- The instructor is told that its **What to do** part is kept apart and must stand on its
+  own, and that each hint's words must stand on their own, with the lines to type in them.
+
+### Removed
+
+- The note under the line, the tip about VS Code's Comments panel, and the command **Brain:
+  Keep the Comments panel closed**. With no notes, VS Code no longer opens its Comments
+  panel at the bottom of the window.
+
+### Added
+
+- A replay of one step of a real lesson, typed the way a person types it, with the
+  instructor's words from a stand-in (`BRAIN_REPLAY=1 node out/tools/smoke.js`), and a
+  stand-in learner that types like a person for whole lessons (`BRAIN_TYPE=1`).
+
 ## [0.6.1] - 2026-11-30
 
 The panel no longer goes blank when you come back to it, and it opens beside your code.

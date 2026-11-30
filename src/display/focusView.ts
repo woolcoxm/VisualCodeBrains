@@ -1,5 +1,5 @@
 import { KINDS } from '../contract/kinds';
-import { placeMarker } from '../contract/place';
+import { placeMarker, targetOf } from '../contract/place';
 import type { Marker } from '../contract/place';
 import type { LineReader } from '../contract/resolve';
 import type { ArrowRef, HintKind, ResolvedHint, Spot } from '../contract/types';
@@ -57,7 +57,11 @@ export interface FocusModel {
  * other place the hint mentions, with a line of context around each, and the rest left out.
  */
 export function buildFocusModel(hint: ResolvedHint, readLines: LineReader): FocusModel {
-  const marker = placeMarker(hint, readLines(hint.pin.file) ?? []);
+  const file = readLines(hint.pin.file) ?? [];
+  const marker = placeMarker(hint, file);
+  // For a new line above or under another, the empty line it goes on, when there is one, is shown as well and says so.
+  const target = hint.where === 'above' || hint.where === 'below' ? targetOf(hint) : undefined;
+  const empty = target !== undefined && target >= 1 && target <= file.length && (file[target - 1] ?? '').trim() === '' ? target : undefined;
   const placed = hint.spots
     .map((spot, index) => ({ spot, index }))
     .filter((entry) => readLines(entry.spot.file) !== undefined);
@@ -67,7 +71,7 @@ export function buildFocusModel(hint: ResolvedHint, readLines: LineReader): Focu
     (a.spot.column ?? 0) - (b.spot.column ?? 0));
 
   // Every line to be shown, in order, with the line the learner works on among them wherever it is in the file.
-  const wanted = [...placed.map(({ spot }) => ({ file: spot.file, line: spot.line })), { file: hint.pin.file, line: marker.line }]
+  const wanted = [...placed.map(({ spot }) => ({ file: spot.file, line: spot.line })), { file: hint.pin.file, line: marker.line }, ...(empty ? [{ file: hint.pin.file, line: empty }] : [])]
     .sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
   const runs: { file: string; from: number; to: number }[] = [];
   for (const { file, line } of wanted) {
@@ -111,8 +115,11 @@ export function buildFocusModel(hint: ResolvedHint, readLines: LineReader): Focu
             ? { start: starts.spot.column - 1, end: (starts.spot.endColumn ?? starts.spot.column) - 1, html: '<mark class="tok">' }
             : undefined,
         }),
-        // The line the learner works on says what to do there, the way it does in the editor.
-        tag: run.file === hint.pin.file && ln === marker.line ? marker.label : starts?.spot.tag,
+        // The line the hint hangs on says which way the change goes, the way it does in the editor; an empty line that
+        // the new line goes on says so too.
+        tag: run.file === hint.pin.file && ln === marker.line
+          ? marker.label
+          : run.file === hint.pin.file && ln === empty ? 'Type the new line here' : starts?.spot.tag,
         spot: inside.length > 0 ? inside[0].index : null,
         entry: starts ? starts.index : null,
       });
@@ -121,9 +128,12 @@ export function buildFocusModel(hint: ResolvedHint, readLines: LineReader): Focu
   });
 
   const anchor = `line ${hint.pin.line} of ${hint.pin.file}`;
+  const way = hint.where === 'above' ? 'above' : 'under';
   const plain = [
     hint.where === 'above' || hint.where === 'below'
-      ? `The new line goes on line ${marker.line}, ${hint.where === 'above' ? 'above' : 'under'} ${anchor}.`
+      ? empty
+        ? `The new line goes on line ${empty}, the empty line ${way} ${anchor}.`
+        : `The new line goes on a new line ${way} ${anchor}: put the cursor at the ${hint.where === 'above' ? 'start' : 'end'} of ${anchor} and press Enter.`
       : `This is about ${anchor}.`,
     ...hint.spots.slice(1).flatMap((spot) =>
       (spot.say ?? spot.tag) ? [`Line ${spot.line} of ${spot.file} (${spot.say ?? spot.tag}).`] : []),

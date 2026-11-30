@@ -318,6 +318,58 @@ function contentLastLine(content: string): number {
   return lines.length > 1 && lines[lines.length - 1] === '' ? lines.length - 1 : lines.length;
 }
 
+/** One run of lines taken out of a text and lines put in their place, at the line (from 0) where it starts in the text as it was. */
+export interface LineChange {
+  at: number;
+  remove: number;
+  insert: string[];
+}
+
+/**
+ * The runs of lines that turn one text into another, found by the lines the two have in
+ * common: what a person would call "these lines are new" and "these are gone". They come
+ * in order from the top of the text.
+ */
+export function lineChanges(before: string, after: string): LineChange[] {
+  const a = toLines(before);
+  const b = toLines(after);
+  // How many lines the two texts share from each pair of places on.
+  const shared: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      shared[i][j] = a[i] === b[j] ? (shared[i + 1][j + 1] as number) + 1 : Math.max(shared[i + 1][j] as number, shared[i][j + 1] as number);
+    }
+  }
+  const runs: LineChange[] = [];
+  let run: LineChange | undefined;
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    const same = i < a.length && j < b.length && a[i] === b[j];
+    if (same) {
+      if (run) {
+        runs.push(run);
+        run = undefined;
+      }
+      i += 1;
+      j += 1;
+      continue;
+    }
+    run ??= { at: i, remove: 0, insert: [] };
+    if (i < a.length && (j >= b.length || (shared[i + 1][j] as number) >= (shared[i][j + 1] as number))) {
+      run.remove += 1;
+      i += 1;
+    } else {
+      run.insert.push(b[j] as string);
+      j += 1;
+    }
+  }
+  if (run) {
+    runs.push(run);
+  }
+  return runs;
+}
+
 /** The files as they stand after one change, which is known to be possible. */
 export function withMove(move: LearnerMove, files: Files): Files {
   if (move.kind === 'say') {

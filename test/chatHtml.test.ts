@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { HintCard } from '../src/contract/chat';
-import { hintButton, renderChatItem, renderChatMarkdown, renderChatPage, renderPlan } from '../src/display/chat/chatHtml';
+import type { HintCard, StepCard } from '../src/contract/chat';
+import { hintButton, renderChatItem, renderChatMarkdown, renderChatPage, renderPlan, renderStep } from '../src/display/chat/chatHtml';
 import { CHAT_CSS } from '../src/display/chat/chatCss';
 
 const reply = (id: string, text: string, state: 'done' | 'streaming' | 'stopped' | 'failed' = 'done', hints: HintCard[] = [], error?: string) =>
@@ -84,8 +84,33 @@ test('the button that asks for a hint is named by how much of one has been given
   const html = renderChatPage({ css: CHAT_CSS, client: '' });
   assert.match(html, /<button class="btn" data-action="next" disabled>Next step<\/button>/);
   assert.match(html, /<button class="btn hint" data-action="hint" disabled>I need a hint<\/button>/);
-  assert.match(html, /<section class="project" id="project" hidden><\/section>/);
+  assert.match(html, /<section class="project open" id="project" hidden><\/section>/);
+  // What the learner is to do now sits above the conversation, and starts empty.
+  assert.match(html, /<section class="step" id="step" hidden><\/section>/);
   assert.match(html, /placeholder="Type what you want to build, then press Enter"/);
+});
+
+test('the step in hand is shown whole at the top of the panel, with the instruction as written and a way to each place', () => {
+  const card: StepCard = {
+    title: 'Step 4 of 25: the function left',
+    body: '1. main.cpp: click just in front of the word `int` on the WinMain line (line 2) and press **Enter** once.\n2. Type these lines there:\n\n```cpp\nLRESULT CALLBACK WindowProc()\n{\n}\n```',
+    places: [{ id: 'hint-4', kind: 'task', file: 'main.cpp', title: 'WindowProc', where: 'above', line: 2 }],
+  };
+  const html = renderStep(card);
+  assert.match(html, /<span class="kicker">Now do this<\/span><h3>Step 4 of 25: the function left<\/h3>/);
+  assert.match(html, /<ol><li>main\.cpp: click just in front of the word <code>int<\/code>[^<]*<strong>Enter<\/strong> once\.<\/li>/);
+  // The lines to type, each on a numbered row of its own, so that one which wraps is not taken for two.
+  assert.match(html, /<div class="code-rows"><div class="cl"><span class="no">1<\/span><span class="tx">LRESULT CALLBACK WindowProc\(\)<\/span><\/div><div class="cl"><span class="no">2<\/span><span class="tx">{<\/span><\/div><div class="cl"><span class="no">3<\/span><span class="tx">}<\/span><\/div><\/div>/);
+  assert.match(html, /<button class="place" data-action="goto" data-hint="hint-4"[^>]*><span class="number"><\/span><span class="sign" data-kind="task">▲<\/span><span class="where">main\.cpp · line 2<\/span><span class="how">new lines go above it<\/span><\/button>/);
+  assert.match(html, /When you have done this, press <b>Check my work<\/b>\./);
+  // A place whose file is not there yet cannot be gone to, says so, and says how to make the file.
+  const waiting = renderStep({ ...card, places: [{ id: 'w', kind: 'task', file: 'src/new.js', title: 'new.js', newFile: true }] });
+  assert.match(waiting, /<button class="place"[^>]* disabled><span class="number"><\/span><span class="sign" data-kind="task">◦<\/span><span class="where">the file new\.js is not there yet<\/span><span class="how">To make it: [^<]*Explorer icon/);
+  // With several places, each is numbered.
+  const two = renderStep({ ...card, places: [card.places[0] as StepCard['places'][number], { id: 'hint-5', kind: 'bug', file: 'main.cpp', title: 'The brace', where: 'on', line: 13 }] });
+  assert.match(two, /<span class="number">2<\/span><span class="sign" data-kind="bug">●<\/span><span class="where">main\.cpp · line 13<\/span><span class="how">change this line<\/span>/);
+  // The plan folds under its heading.
+  assert.match(renderPlan({ steps: ['one', 'two'], done: 1 }), /<button class="link plan-toggle" data-action="toggle-plan"/);
 });
 
 test('a hint waiting for its file or line says so in plain words, keeps its instruction, and offers nothing to click', () => {

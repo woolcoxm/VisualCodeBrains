@@ -38,6 +38,8 @@ export interface MockOptions {
   thinking?: string;
   /** Send that thinking inside the text itself, between think tags, as some services do. */
   thinkingInline?: boolean;
+  /** Milliseconds to wait before answering each request, by call number: a real model thinks for a while first. */
+  delay?: (call: number) => number;
 }
 
 /**
@@ -97,6 +99,10 @@ export async function startMockModel(reply: (call: MockCall, index: number) => s
       return;
     }
     const content = reply(call, calls.length - 1);
+    const thinking = options.delay?.(calls.length - 1) ?? 0;
+    if (thinking > 0) {
+      await new Promise((resolve) => setTimeout(resolve, thinking));
+    }
     if (!call.stream || options.unstreamed) {
       response.writeHead(200, { 'Content-Type': 'application/json' });
       response.end(JSON.stringify({

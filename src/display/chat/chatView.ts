@@ -2,17 +2,18 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import type { ChatItem, ChatPort, ChatStatus, RunCard, Thinking, TurnResult } from '../../contract/chat';
+import type { ChatItem, ChatPort, ChatStatus, RunCard, StepCard, Thinking, TurnResult } from '../../contract/chat';
 import type { Plan } from '../../contract/plan';
 import { CHAT_CSS } from './chatCss';
-import { hintButton, renderChatItem, renderChatPage, renderPlan } from './chatHtml';
+import { hintButton, renderChatItem, renderChatPage, renderPlan, renderStep } from './chatHtml';
 
 /** What the learner did in the panel. `picture` is a picture they sent with their words, as its own data address. */
 export type ChatAction =
   | { type: 'send'; text: string; picture?: string }
   | { type: 'check' | 'next' | 'hint' | 'stop' | 'configure' }
   | { type: 'open'; file: string; line: number | undefined }
-  | { type: 'focus'; hint: string };
+  | { type: 'focus'; hint: string }
+  | { type: 'goto'; hint: string };
 
 type TeacherItem = Extract<ChatItem, { kind: 'teacher' }>;
 
@@ -24,8 +25,8 @@ const STATUS_TEXT: Record<ChatStatus, string> = {
   error: 'Something went wrong',
   unconfigured: 'No model chosen yet',
 };
-/** What the status line says while nothing is happening in a lesson. */
-const IN_LESSON = 'Watching for your changes';
+/** What the status line says while nothing is happening in a lesson. Typing never brings a look; the learner asks for one. */
+const IN_LESSON = 'Press Check my work when you have done the step';
 const WELCOME = [
   '**Brain guides you through building a project, one small step at a time, and never writes the code for you.**',
   'Type what you want to build in the box below and press Enter.',
@@ -55,6 +56,8 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
   private state: ChatStatus = 'idle';
   private nextId = 1;
   private planShown: Plan | undefined;
+  private stepShown: string | undefined;
+  private stepKept: StepCard | undefined;
   private hintLevel = 0;
   private readonly drawn = new Set<string>();
   private readonly toRedraw = new Set<string>();
@@ -70,6 +73,11 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
   /** What is on screen, for anything watching from outside. */
   get conversation(): readonly ChatItem[] {
     return this.items;
+  }
+
+  /** The step shown at the top of the panel, when there is one. */
+  get stepCard(): StepCard | undefined {
+    return this.stepKept;
   }
 
   get currentStatus(): ChatStatus {
@@ -100,7 +108,11 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
     this.items = [];
     this.drawn.clear();
     this.toRedraw.clear();
+    this.stepShown = undefined;
+    this.stepKept = undefined;
     this.send({ type: 'clear' });
+    this.send({ type: 'step', html: '' });
+    this.send({ type: 'nudge', on: false });
     this.send({ type: 'setup', goal, started: goal !== '' });
     if (!goal) {
       this.welcome();
@@ -200,6 +212,21 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
     this.send({ type: 'hint', label: hintButton(this.hintLevel), level: this.hintLevel });
   }
 
+  /** What the learner is to do now, at the top of the panel until the next step; nothing clears the last step but this. */
+  step(card: StepCard | undefined): void {
+    this.stepKept = card;
+    this.stepShown = card ? renderStep(card) : undefined;
+    this.send({ type: 'step', html: this.stepShown ?? '' });
+  }
+
+  places(places: { id: string; line?: number }[]): void {
+    this.send({ type: 'places', places });
+  }
+
+  nudge(on: boolean): void {
+    this.send({ type: 'nudge', on });
+  }
+
   dispose(): void {
     if (this.redrawTimer) {
       clearTimeout(this.redrawTimer);
@@ -248,6 +275,8 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
       act({ type: 'open', file, line: typeof line === 'number' ? line : undefined });
     } else if (type === 'focus' && typeof hint === 'string') {
       act({ type: 'focus', hint });
+    } else if (type === 'goto' && typeof hint === 'string') {
+      act({ type: 'goto', hint });
     }
   }
 
@@ -255,7 +284,7 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
     void this.view?.webview.postMessage(message);
   }
 
-  /** Tells the page everything: what is being built, every message, the steps of the project, the hint button and the status. */
+  /** Tells the page everything: what is being built, every message, the step in hand, the steps of the project, the hint button and the status. */
   private paint(): void {
     if (this.items.length === 0 && !this.goal) {
       this.welcome();
@@ -264,6 +293,8 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
     for (const item of this.items) {
       this.draw(item);
     }
+    this.send({ type: 'step', html: this.stepShown ?? '' });
+    this.send({ type: 'nudge', on: false });
     this.send({ type: 'plan', html: renderPlan(this.planShown) });
     this.send({ type: 'hint', label: hintButton(this.hintLevel), level: this.hintLevel });
     this.send({ type: 'status', state: this.state, text: this.textFor(this.state) });

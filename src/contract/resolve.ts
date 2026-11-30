@@ -96,11 +96,12 @@ export function resolveSpot(ref: SpotRef, lines: string[]): SpotResult {
 }
 
 /**
- * Matches every hint of a lesson against the real files. Hints that no longer fit are
- * reported, not placed. `arrived` says what the line of each hint's change held when the
- * hint first arrived, when that is known: a line written on since is a change made.
+ * Matches every hint of a lesson against the real files, once, when the lesson arrives.
+ * Hints that do not fit are reported, not placed. After that the hints are kept with their
+ * lines as the learner edits, rather than found again by their text: a hint about a line
+ * that is to be changed could not be found again once the learner had started on it.
  */
-export function resolveLesson(lesson: Lesson, readLines: LineReader, arrived?: (id: string) => string | undefined): ResolvedLesson {
+export function resolveLesson(lesson: Lesson, readLines: LineReader): ResolvedLesson {
   const result: ResolvedLesson = { hints: [], lost: [] };
   const files = new Map<string, string[] | undefined>();
   const linesOf = (file: string): string[] | undefined => {
@@ -180,7 +181,6 @@ export function resolveLesson(lesson: Lesson, readLines: LineReader, arrived?: (
       pin: spots[0],
       where,
       markerLine: 1,
-      held: '',
     };
     // The words of a hint about one line carry the number of the line it hangs on, as that line is now.
     if (spots.length === 1) {
@@ -190,9 +190,7 @@ export function resolveLesson(lesson: Lesson, readLines: LineReader, arrived?: (
         spots[0].say = agreeing(spots[0].say, spots[0].line);
       }
     }
-    const marker = placeMarker(hint, linesOf(hint.pin.file) ?? [], arrived?.(hint.id));
-    hint.markerLine = marker.line;
-    hint.held = marker.held;
+    hint.markerLine = placeMarker(hint, linesOf(hint.pin.file) ?? []).line;
     result.hints.push(hint);
   }
   return result;

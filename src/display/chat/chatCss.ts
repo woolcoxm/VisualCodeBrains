@@ -320,4 +320,102 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, #989898
   border-radius: 4px;
 }
 .msg.learner.action .picture { margin-top: 0; }
+
+/* The steps of the project fold away under their heading: the step in hand is what has to stay in sight. */
+.project-head .plan-toggle { margin-left: auto; font-size: 0.95em; }
+.plan-toggle::before { content: '▾ '; }
+.project:not(.open) .steps { display: none; }
+.project:not(.open) .plan-toggle::before { content: '▸ '; }
+
+/* What to do now. It stays above the conversation until the next step, so that it is always in sight while typing. */
+.step {
+  margin-top: 8px;
+  padding: 8px 10px 9px;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  border-left: 3px solid var(--vscode-textLink-foreground, #4fa6ff);
+  border-radius: 6px;
+  background: var(--vscode-editor-background, #1e1e1e);
+  max-height: 58vh;
+  overflow-y: auto;
+}
+.step-head .kicker {
+  font-size: 0.82em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--vscode-textLink-foreground, #4fa6ff);
+}
+.step-head h3 { margin: 2px 0 0; font-size: 1.08em; line-height: 1.3; font-weight: 700; }
+.step-body { margin-top: 6px; line-height: 1.5; }
+.step-body p { margin: 0 0 6px; }
+.step-body ol, .step-body ul { margin: 4px 0 6px; padding-left: 22px; }
+.step-body li { margin: 4px 0; }
+.step-places { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+/* One place the step changes: a button that puts the cursor there. The file and line on one line, and which way the change goes under it. */
+.place {
+  display: grid;
+  grid-template-columns: 1.3em max-content 1fr;
+  grid-auto-rows: auto;
+  align-items: baseline;
+  column-gap: 7px;
+  row-gap: 1px;
+  width: 100%;
+  padding: 5px 8px;
+  text-align: left;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.96em;
+  cursor: pointer;
+}
+.place:hover:not(:disabled) { background: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.15)); }
+.place:disabled { cursor: default; }
+.place .number {
+  grid-column: 1;
+  align-self: center;
+  width: 1.3em;
+  height: 1.3em;
+  border-radius: 50%;
+  background: var(--vscode-badge-background, #616161);
+  color: var(--vscode-badge-foreground, #ffffff);
+  font-size: 0.8em;
+  line-height: 1.3em;
+  text-align: center;
+}
+.place .number:empty { background: none; }
+.place .sign { grid-column: 2; align-self: center; color: var(--kind, var(--vscode-textLink-foreground, #4fa6ff)); font-weight: 700; }
+.place .sign[data-kind="task"] { --kind: #4ec9b0; }
+.place .sign[data-kind="explain"] { --kind: #4fa6ff; }
+.place .sign[data-kind="bug"] { --kind: #f14c4c; }
+.place .sign[data-kind="better-way"] { --kind: #89d185; }
+.place .sign[data-kind="security"] { --kind: #e0a15a; }
+.place .sign[data-kind="design"] { --kind: #c586c0; }
+.place .where { grid-column: 3; font-weight: 600; }
+.place .how { grid-column: 3; font-size: 0.92em; color: var(--vscode-descriptionForeground, #9d9d9d); }
+.step-done { margin-top: 8px; font-size: 0.95em; color: var(--vscode-descriptionForeground, #9d9d9d); }
+/* The lines to type: one row each, with its number in front, so that a long line which wraps is not taken for two lines. */
+.code-rows {
+  margin: 6px 0;
+  padding: 4px 0;
+  border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  border-radius: 4px;
+  background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.12));
+  font-family: var(--vscode-editor-font-family, Consolas, 'Courier New', monospace);
+  font-size: 0.92em;
+  line-height: 1.5;
+}
+.code-rows .cl { display: flex; align-items: flex-start; padding: 0 6px; }
+.code-rows .no { flex: none; width: 2em; margin-right: 8px; text-align: right; color: var(--vscode-descriptionForeground, #9d9d9d); user-select: none; }
+.code-rows .tx { flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-all; }
+
+/* After a pause in typing, Check my work is pointed out: it is the only way a look is asked for, and nothing happens until it is pressed. */
+body.nudge .btn[data-action="check"] {
+  background: var(--vscode-button-background, #0e639c);
+  color: var(--vscode-button-foreground, #ffffff);
+  animation: call 1.4s ease-in-out 3;
+}
+body.nudge .btn[data-action="check"]:hover:not(:disabled) { background: var(--vscode-button-hoverBackground, #1177bb); }
+@keyframes call { 50% { box-shadow: 0 0 0 5px rgba(79, 166, 255, 0.35); } }
 `;

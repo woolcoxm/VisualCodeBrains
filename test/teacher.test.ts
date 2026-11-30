@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ChatPort, ChatStatus, RunCard, Thinking, TurnResult } from '../src/contract/chat';
+import type { ChatPort, ChatStatus, RunCard, StepCard, Thinking, TurnResult } from '../src/contract/chat';
 import type { Plan } from '../src/contract/plan';
 import { resolveLesson } from '../src/contract/resolve';
-import type { HintSpec } from '../src/contract/types';
+import type { HintSpec, PinRole } from '../src/contract/types';
 import type { Snapshot } from '../src/instructor/context';
 import { ModelError, textOf, type ChatMessage, type ContentPart, type Picture } from '../src/instructor/model';
 import { INSTRUCTOR_PROMPT } from '../src/instructor/prompt';
@@ -59,12 +59,22 @@ class FakeChat implements ChatPort {
   ran(run: RunCard): void { this.runs.push(run); }
   plan(plan: Plan | undefined): void { this.plans.push(plan); }
   hint(level: number): void { this.hints.push(level); }
+  /** The step shown at the top of the panel, each time it was set or cleared. */
+  steps: (StepCard | undefined)[] = [];
+  /** How the places of the step were last named. */
+  placesAt: { id: string; line?: number }[][] = [];
+  nudges: boolean[] = [];
+  step(card: StepCard | undefined): void { this.steps.push(card); }
+  places(places: { id: string; line?: number }[]): void { this.placesAt.push(places); }
+  nudge(on: boolean): void { this.nudges.push(on); }
 }
 
 /** A stand-in for what happens when the program is run, and for what is installed: both only remember and answer. */
 function harness(ask: AskModel, look?: TeacherPorts['look'], run?: TeacherPorts['run'], tools?: TeacherPorts['tools']) {
   const chat = new FakeChat();
   const pinned: HintSpec[][] = [];
+  /** How each reply's hints were pinned: as the step, or beside it. */
+  const roles: (PinRole | undefined)[] = [];
   const teacher = new Teacher({
     ask,
     snapshot: async () => SNAPSHOT,
@@ -72,13 +82,14 @@ function harness(ask: AskModel, look?: TeacherPorts['look'], run?: TeacherPorts[
     run,
     tools,
     onScreen: () => [],
-    pin: async (hints) => {
+    pin: async (hints, role) => {
       pinned.push(hints);
+      roles.push(role);
       return resolveLesson({ title: 'Lesson', hints }, (file) => (file === 'sample/todo.js' ? CODE : undefined));
     },
     chat,
   });
-  return { teacher, chat, pinned };
+  return { teacher, chat, pinned, roles };
 }
 
 function deferred(): { promise: Promise<string>; resolve: (text: string) => void } {
@@ -121,7 +132,8 @@ test('a goal becomes the first request, and the reply\'s hints are pinned and sh
   assert.equal(chat.ends.length, 1);
   assert.equal(chat.ends[0].state, 'done');
   assert.equal(chat.ends[0].text, 'Step 1 of about 5: create **storage.js**. What does a module need to export?');
-  assert.equal(chat.ends[0].hints[0].line, 7, 'the hint sits on the line whose text the model copied');
+  assert.equal(chat.steps.at(-1)?.places[0]?.line, 7, "the step's place is named with the line its hint sits on");
+  assert.deepEqual(chat.ends[0].hints, [], "a step's places are not said a second time under the reply");
   assert.ok(chat.streams.length >= 2, 'the explanation was shown while it arrived');
   assert.ok(chat.streams.every((text) => !text.includes('brain')), 'but never the part that carries the hints');
   assert.deepEqual(chat.statuses, ['thinking', 'idle']);
@@ -130,23 +142,24 @@ test('a goal becomes the first request, and the reply\'s hints are pinned and sh
   assert.equal(saved[0]?.goal, GOAL);
 });
 
-test('a hint about a file that does not exist yet waits in the chat instead of being pinned, and keeps its words', async () => {
+test('a hint about a file that does not exist yet waits on the step instead of being pinned, and keeps its words', async () => {
   const { teacher, chat } = harness(async () => reply('Create `storage.js`.', [
     { kind: 'task', title: 'New file', body: 'Make it.', spots: [{ file: 'storage.js', text: '', where: 'file' }] },
   ]));
   await teacher.start(GOAL);
-  const [card] = chat.ends[0].hints;
-  assert.equal(card.line, undefined);
-  assert.equal(card.file, 'storage.js');
-  assert.equal(card.newFile, true);
-  assert.equal(card.body, 'Make it.', 'the instruction is still shown');
+  const [place] = chat.steps.at(-1)?.places ?? [];
+  assert.equal(place?.line, undefined);
+  assert.equal(place?.file, 'storage.js');
+  assert.equal(place?.newFile, true);
+  assert.equal(place?.title, 'New file', 'the instruction is still shown');
+  assert.match(chat.steps.at(-1)?.body ?? '', /Make it\./, 'with what to do in it');
 
   // A hint whose line is not there yet says so, instead of "could not find the line".
   const later = harness(async () => reply('Add a function.', [
     { kind: 'task', title: 'function render()', body: 'Under the loop.', spots: [{ file: 'sample/todo.js', text: 'function render() {' }] },
   ]));
   await later.teacher.start(GOAL);
-  assert.match(later.chat.ends[0].hints[0].reason ?? '', /about a line that is not in sample\/todo\.js right now/);
+  assert.match(later.chat.steps.at(-1)?.places[0]?.reason ?? '', /no longer anywhere in sample\/todo\.js/);
 });
 
 test('a request that fails is explained, and the lesson goes on', async () => {
@@ -403,7 +416,7 @@ test('a reply that comes without the block that marks the places has it asked fo
   assert.equal(textOf(requests[1].at(-2)?.content ?? ''), 'Step 2: replace the call at the end.', 'the reply is sent back to be marked');
   assert.equal(textOf(requests[1].at(-3)?.content ?? ''), `This is what I want to build: ${GOAL}.`, 'after the words that were answered');
   assert.equal(chat.ends[0]?.text, 'Step 2: replace the call at the end.', 'the words are shown as they came');
-  assert.equal(chat.ends[0]?.hints[0]?.line, 7, 'the line the new step is about is marked: the last line, since the new line goes under it');
+  assert.equal(chat.steps.at(-1)?.places[0]?.line, 7, 'the step names the line the new step is about: the last line, since the new line goes under it');
   assert.ok(chat.statusTexts.includes('Marking the places in your code'), 'the learner is told why there is a wait');
   assert.equal(teacher.lastReply, 'Step 2: replace the call at the end.');
 });
@@ -815,4 +828,33 @@ test('a step that came with nothing about its new lines has that part asked for,
   // What the instructor is reminded of next time is the step as shown, part and all.
   const remembered = teacher.save()?.history.at(-1)?.content;
   assert.equal(typeof remembered === 'string' && remembered.includes('- `int` makes a whole number.'), true);
+});
+
+test('a step takes the screen for itself and is shown whole at the top; an answer to a question, or a hint, is said beside the step and leaves it there', async () => {
+  const stepText = '## Step 2: add the pause\n\n**What to do**\n\n1. Under the print line, type `time.sleep(0.2)`.\n\n**Why**\n\nA pause lets the line be read.';
+  const spot = { file: 'sample/todo.js', text: 'saveTodos(todos);', where: 'below' };
+  let replies = 0;
+  const { teacher, chat, roles } = harness(async () => {
+    replies += 1;
+    if (replies === 1) {
+      return `${stepText}\n\n${reply('', [{ kind: 'task', title: 'time.sleep(0.2)', body: 'Under the print line.', spots: [spot] }]).slice(2)}`;
+    }
+    if (replies === 2) {
+      // An answer to a question, with a hint pointing at the place it is about.
+      return `A loop repeats the lines inside it.\n\n${reply('', [{ kind: 'explain', title: 'The loop', body: 'It repeats.', spots: [spot] }]).slice(2)}`;
+    }
+    // A hint that says what to change: it is still said beside the step.
+    return `**What to do**\n\n1. Look under the print line.\n\n${reply('', [{ kind: 'task', title: 'Look', body: 'Under the print line.', spots: [spot] }]).slice(2)}`;
+  });
+  await teacher.start(GOAL);
+  assert.deepEqual(roles, ['step']);
+  assert.equal(chat.steps.at(-1)?.title, 'Step 2: add the pause');
+  assert.equal(chat.steps.at(-1)?.body, '1. Under the print line, type `time.sleep(0.2)`.');
+  assert.deepEqual(chat.steps.at(-1)?.places.map((place) => [place.id, place.line]), [['hint-1', 7]], 'the place of the step, with its line');
+  await teacher.say('why do we need a loop here');
+  assert.deepEqual(roles, ['step', 'note'], 'an answer is not a new step');
+  assert.equal(chat.steps.filter((card) => card !== undefined).length, 1, 'and the step in hand is left as it was');
+  await teacher.hint();
+  assert.deepEqual(roles, ['step', 'note', 'note'], 'a hint is never a new step, whatever it says');
+  assert.equal(chat.steps.filter((card) => card !== undefined).length, 1);
 });

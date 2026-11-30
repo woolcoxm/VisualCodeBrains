@@ -2,30 +2,27 @@ import { KINDS } from './kinds';
 import type { HintKind, ResolvedHint } from './types';
 
 /**
- * Where the marker of a hint goes in the editor, and what it says. A hint hangs on a
- * line of the learner's code, but what is to be done is not always on that line: it can
- * be a new line above it or under it. The marker sits on the very line the learner will
- * type on whenever there is one, so that it never points at a line that is to be left
- * alone: for "a new line under this one", it is the empty line under it.
+ * Where the marker of a hint goes in the editor, and what it says. The marker sits on the
+ * line the hint hangs on, at the end of it, and never in front of the code: a label before
+ * the line reads as if it were part of it. A short label says which way the change goes,
+ * and the whole instruction is in the panel's card for the step and in the hover. The
+ * label stays the same while the learner types: it is the instruction, and they still need
+ * it halfway through.
  */
 
-/** The longest the title in a label is allowed to be. The whole of it is in the note under the line, and in the panel. */
+/** The longest the title in a label is allowed to be. The whole of it is in the panel. */
 const MAX_TITLE = 36;
 
-/** A line so long that a label after it would not be seen. */
-const LONG_LINE = 70;
+/** A line so long that a label after it would not be seen: the line is still tinted and marked in the margin. */
+const LONG_LINE = 100;
 
 export interface Marker {
   /** The line the marker sits on, 1-based. */
   line: number;
-  /** Whether the label goes after the line's code or in front of it. */
-  side: 'end' | 'start';
   /** What the label says, in plain words. */
   label: string;
-  /** Whether the label would run off the edge of the window on this line, and so is left out: the note under the line says it all. */
+  /** The line is so long that the label would run off the edge of the window: the line is tinted and marked in the margin only. */
   tooLong: boolean;
-  /** What the line the change is for holds now: nothing, when the line is not there yet. */
-  held: string;
 }
 
 /**
@@ -40,51 +37,21 @@ export function targetOf(hint: Pick<ResolvedHint, 'where' | 'pin'>): number {
 }
 
 /**
- * Works out a hint's marker. `was` is what the line the change is for held when the hint
- * first arrived: once the learner has written on that line, the marker says that it is
- * in and what to press, rather than going on asking for a line to be added.
+ * Works out a hint's marker from the file as it is now. `lines` is the file the hint is in.
+ * A hint for a new file is marked on line 1 of a file that is not there yet, which is only
+ * shown once it is.
  */
-export function placeMarker(hint: ResolvedHint, lines: readonly string[], was?: string): Marker {
+export function placeMarker(hint: Pick<ResolvedHint, 'where' | 'kind' | 'title' | 'pin'>, lines: readonly string[]): Marker {
   const title = short(hint.title);
-  const at = (line: number): string | undefined => (line >= 1 && line <= lines.length ? lines[line - 1] : undefined);
-  const blank = (line: number): boolean => at(line)?.trim() === '';
-  const target = targetOf(hint);
-  const now = at(target);
-  const held = now ?? '';
-
-  let line = hint.pin.line;
-  let side: Marker['side'] = 'end';
-  let label: string;
-  if (was !== undefined && now !== undefined && now.trim() !== '' && now !== was) {
-    // The learner has written on the line the change is for since the hint arrived.
-    line = target;
-    label = hint.where === 'on' ? 'Changed. Press Check my work.' : 'Added. Press Check my work.';
-  } else if (hint.where === 'above' && blank(target)) {
-    // There is an empty line above the one the hint hangs on: that is where the new line goes.
-    line = target;
-    label = `Add a new line here: ${title}`;
-  } else if (hint.where === 'above') {
-    // The new line goes in front of this one, so the label is put in front of its code.
-    side = 'start';
-    label = `Add a new line above this one: ${title}`;
-  } else if (hint.where === 'below' && blank(target)) {
-    line = target;
-    label = `Add a new line here: ${title}`;
-  } else if (hint.where === 'below' && now !== undefined) {
-    // There is code under the line the hint hangs on: the new line goes in front of that.
-    line = target;
-    side = 'start';
-    label = `Add a new line above this one: ${title}`;
-  } else if (hint.where === 'below') {
-    // Nothing is under the line the hint hangs on, so that is the last line of the file.
-    line = hint.pin.endLine;
-    label = `Add a new line below this one: ${title}`;
-  } else if (hint.where === 'file') {
-    label = `Create this file: ${title}`;
-  } else {
-    label = ON_THE_LINE[hint.kind](title);
-  }
-  return { line, side, label, tooLong: side === 'end' && (at(line)?.length ?? 0) > LONG_LINE, held };
+  const length = lines[hint.pin.line - 1]?.length ?? 0;
+  const label = hint.where === 'above'
+    ? `New lines go above this one: ${title}`
+    : hint.where === 'below'
+      ? `New lines go under this one: ${title}`
+      : hint.where === 'file'
+        ? `Create this file: ${title}`
+        : ON_THE_LINE[hint.kind](title);
+  return { line: hint.pin.line, label, tooLong: length > LONG_LINE };
 }
 
 /** The label of a hint about the line itself: the kind's name, then the change. */
@@ -101,6 +68,11 @@ const ON_THE_LINE: Record<HintKind, (title: string) => string> = {
 export function short(title: string): string {
   const plain = title.replace(/[`*]/g, '').replace(/\s+/g, ' ').trim();
   return plain.length > MAX_TITLE ? `${plain.slice(0, MAX_TITLE - 1)}…` : plain;
+}
+
+/** Whether a hint asks for something to be done, as against something to understand. */
+export function isToDo(hint: Pick<ResolvedHint, 'kind'>): boolean {
+  return hint.kind !== 'explain' && hint.kind !== 'design';
 }
 
 /** A line spoken of by its number in what the instructor wrote: one number, or two as a range ("lines 21 to 23"). */
@@ -122,7 +94,39 @@ export function agreeing(text: string, line: number): string {
   return text.replace(LINE_NUMBERS, (whole) => whole.replace(one[1] as string, String(line)));
 }
 
-/** Whether a hint asks for something to be done, as against something to understand. */
-export function isToDo(hint: Pick<ResolvedHint, 'kind'>): boolean {
-  return hint.kind !== 'explain' && hint.kind !== 'design';
+/** A range of text in a file, as VS Code describes an edit: lines and characters counted from zero. */
+export interface LineRange {
+  start: { line: number; character: number };
+  end: { line: number; character: number };
+}
+
+/**
+ * The line a hint is on after an edit, given the lines as they were before it. The
+ * changes of one event are all measured from the same text, the one before the edit.
+ * A line moves when whole lines are put in or taken out above it, and when Enter is
+ * pressed at its very start, which sends its text down. A change to the line itself
+ * leaves it where it is, whatever it now holds; a line inside a run of lines that was
+ * replaced from above ends where the new text put its end.
+ */
+export function carried(line: number, changes: readonly { range: LineRange; text: string }[]): number {
+  let delta = 0;
+  let ends: number | undefined;
+  for (const change of changes) {
+    const start = change.range.start.line + 1;
+    const end = change.range.end.line + 1;
+    const added = (change.text.match(/\n/g) ?? []).length;
+    if (end < line) {
+      delta += added - (end - start);
+      continue;
+    }
+    if (start <= line && line <= end) {
+      const atTheVeryStart = change.range.start.line === change.range.end.line && change.range.start.character === 0 && change.range.end.character === 0;
+      if (start < line) {
+        ends = start + added;
+      } else if (atTheVeryStart && added > 0) {
+        ends = line + added;
+      }
+    }
+  }
+  return (ends ?? line) + delta;
 }
