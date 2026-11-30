@@ -2,7 +2,7 @@
   "name": "brain",
   "displayName": "Brain",
   "description": "A coding instructor that guides you through building a project and pins hints to your code, without ever writing it for you.",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "publisher": "woolc",
   "license": "MIT",
   "repository": {
@@ -88,7 +88,7 @@
       }
     ],
     "viewsContainers": {
-      "activitybar": [
+      "secondarySidebar": [
         {
           "id": "brain",
           "title": "Brain",

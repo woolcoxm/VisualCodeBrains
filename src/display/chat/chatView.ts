@@ -46,6 +46,8 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
   lastReport: { items: number } | undefined;
   /** What the status line says while nothing is happening in a lesson. It says whether the instructor is watching for changes. */
   idleInLesson = IN_LESSON;
+  /** How many times VS Code has asked for the panel's page. */
+  resolutions = 0;
 
   private view: vscode.WebviewView | undefined;
   private items: ChatItem[] = [];
@@ -76,23 +78,16 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
+    this.resolutions += 1;
     view.webview.options = { enableScripts: true };
     view.webview.html = renderChatPage({ css: CHAT_CSS, client: this.client, nonce: randomBytes(16).toString('hex') });
     view.webview.onDidReceiveMessage((message: unknown) => this.receive(message), undefined, this.disposables);
     view.onDidDispose(() => {
-      this.view = undefined;
+      if (this.view === view) {
+        this.view = undefined;
+      }
     }, undefined, this.disposables);
-    // The page is built afresh each time the panel is shown, so it is told everything again.
-    if (this.items.length === 0 && !this.goal) {
-      this.welcome();
-    }
-    this.send({ type: 'setup', goal: this.goal, started: this.goal !== '' });
-    for (const item of this.items) {
-      this.draw(item);
-    }
-    this.send({ type: 'plan', html: renderPlan(this.planShown) });
-    this.send({ type: 'hint', label: hintButton(this.hintLevel), level: this.hintLevel });
-    this.send({ type: 'status', state: this.state, text: this.textFor(this.state) });
+    this.paint();
   }
 
   /** Brings the panel to the front. */
@@ -226,6 +221,14 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
       return;
     }
     const { type, text, file, line, hint, id, picture } = message as Record<string, unknown>;
+    if (type === 'ready') {
+      // A page that has just loaded has nothing on it, whoever loaded it. VS Code loads a fresh one whenever the
+      // learner comes back to the panel from another, such as the Explorer, without saying so; so the page says so
+      // itself, and is told everything again. What it already has is replaced by its own copy.
+      this.drawn.clear();
+      this.paint();
+      return;
+    }
     // The page reports each message it has put on screen, which is how anyone outside knows it really draws.
     if (type === 'drawn' && typeof id === 'string') {
       this.drawn.add(id);
@@ -250,6 +253,20 @@ export class ChatView implements vscode.WebviewViewProvider, ChatPort, vscode.Di
 
   private send(message: object): void {
     void this.view?.webview.postMessage(message);
+  }
+
+  /** Tells the page everything: what is being built, every message, the steps of the project, the hint button and the status. */
+  private paint(): void {
+    if (this.items.length === 0 && !this.goal) {
+      this.welcome();
+    }
+    this.send({ type: 'setup', goal: this.goal, started: this.goal !== '' });
+    for (const item of this.items) {
+      this.draw(item);
+    }
+    this.send({ type: 'plan', html: renderPlan(this.planShown) });
+    this.send({ type: 'hint', label: hintButton(this.hintLevel), level: this.hintLevel });
+    this.send({ type: 'status', state: this.state, text: this.textFor(this.state) });
   }
 
   private push(item: ChatItem): void {

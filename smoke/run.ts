@@ -147,7 +147,13 @@ async function picture(name: string): Promise<void> {
   }
   await new Promise<void>((resolve) => execFile('powershell.exe',
     ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, '..', '..', 'smoke', 'picture.ps1'), path.join(path.dirname(RESULT_FILE), name)],
-    { windowsHide: true }, () => resolve()));
+    { windowsHide: true }, (error, stdout, stderr) => {
+      // A picture that was not taken is said, with what the script said: otherwise a missing picture is only noticed later.
+      if (error || !String(stdout).includes('taken')) {
+        console.log(`Brain smoke: ${name} was not taken: ${String(stderr || stdout).trim().split('\n').slice(-2).join(' ').slice(0, 300)}`);
+      }
+      resolve();
+    }));
 }
 
 export async function run(): Promise<void> {
@@ -173,9 +179,6 @@ export async function run(): Promise<void> {
   };
 
   try {
-    // Out of the way: VS Code's own chat pane on the right.
-    await Promise.resolve(vscode.commands.executeCommand('workbench.action.closeAuxiliaryBar')).catch(() => undefined);
-
     const loaded = vscode.extensions.getExtension(EXTENSION_ID);
     report.push(`extension ${EXTENSION_ID} ${loaded?.packageJSON.version ?? '?'} loaded from ${loaded?.extensionPath ?? 'nowhere'}`);
     if (!LESSON) {
@@ -401,6 +404,19 @@ async function lessonSteps(check: Check, report: string[], save: (state: string)
       return size > 0 && app.chat.lastReport?.items === size ? app.chat.lastReport : undefined;
     }, 'the chat panel to draw the conversation');
     return `${drawn.items} messages`;
+  });
+
+  await check('after the learner opens the Explorer and comes back, the conversation is still there', async (app) => {
+    // What a learner does on the first step that needs a new file: the Explorer is opened, and Brain is come back to for the rest.
+    const before = app.chat.conversation.length;
+    const loads = app.chat.resolutions;
+    await vscode.commands.executeCommand('workbench.view.explorer');
+    await pause(1500);
+    await app.chat.reveal();
+    // The page is a new one, so it has to say of every message again that it is on screen.
+    const drawn = await until(() => (app.chat.lastReport?.items === before ? app.chat.lastReport : undefined), 'the panel to draw the conversation again', 5000);
+    await picture('smoke-came-back.png');
+    return `${drawn.items} messages again (VS Code asked for the page ${app.chat.resolutions - loads} more time${app.chat.resolutions - loads === 1 ? '' : 's'})`;
   });
 
   let secondReply = '';

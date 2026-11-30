@@ -40,8 +40,10 @@ const resultFile = path.join(project, 'build', DEMO ? 'demo-result.txt' : 'smoke
  * temporary place and thrown away at the end.
  */
 const PROJECT_DIR = process.env.BRAIN_PROJECT_DIR ? path.resolve(process.env.BRAIN_PROJECT_DIR) : undefined;
+/** With BRAIN_PROFILE naming a folder that already holds a VS Code profile (a "user" folder beside "extensions"), it is used and kept: that shows what someone who has used Brain before will see. */
+const PROFILE = process.env.BRAIN_PROFILE ? path.resolve(process.env.BRAIN_PROFILE) : undefined;
 // VS Code's own state for a project that lives on sits in the temporary folder, under a fixed name, so that it is found again next time.
-const scratch = PROJECT_DIR ? path.join(os.tmpdir(), 'brain-project-vscode') : path.join(os.tmpdir(), `brain-smoke-${process.pid}`);
+const scratch = PROFILE ?? (PROJECT_DIR ? path.join(os.tmpdir(), 'brain-project-vscode') : path.join(os.tmpdir(), `brain-smoke-${process.pid}`));
 /** With BRAIN_HOLD_SECONDS set, the window stays open on a known picture for that long at the end. */
 const HOLD_MS = Number(process.env.BRAIN_HOLD_SECONDS ?? 0) * 1000;
 /** A lesson for a big project can run for hours, in stretches. The plain check builds and starts programs, so it has four minutes. */
@@ -189,8 +191,8 @@ async function main(): Promise<void> {
       console.log(standInSummary(mock));
     }
     // The window closes a moment after it writes its result; give VS Code time to let go of its files.
-    // A project that lives in its own folder for good is left there.
-    for (let attempt = 0; attempt < 20 && !PROJECT_DIR; attempt++) {
+    // A project that lives in its own folder for good is left there, and so is a profile that was given.
+    for (let attempt = 0; attempt < 20 && !PROJECT_DIR && !PROFILE; attempt++) {
       try {
         rmSync(scratch, { recursive: true, force: true });
         break;

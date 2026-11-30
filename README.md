@@ -30,6 +30,17 @@ speaks the OpenAI request format, including one on your own network.
   <img src="docs/03-check-runs-the-program.png" alt="VS Code with the Brain panel on the left, showing the steps of the project with the step in hand marked, the end of the instructor's reply and the cards for its two changes; the learner's Python file in the middle with the next change marked on its line; and the program's output, green characters, in the Brain: run terminal at the bottom">
 </p>
 
+<p align="center">
+  <img src="docs/09-panel-on-the-right.png" alt="VS Code with the Explorer open on the left, the learner's file in the middle, and the Brain panel on the right showing the goal, the steps of the project and the cards for the step's changes" width="92%">
+</p>
+
+**Where the panel is.** Brain opens in the **Secondary Side Bar**, on the right of the
+window: the Explorer on the left, your file in the middle, the instructor on the right, all
+visible at once. So when a step says "click the Explorer button to make a new file", the
+instructions stay in sight. (In the pictures of the lessons below the panel is on the left,
+where it opened in earlier versions.) It can be dragged or moved wherever you like, and
+whenever you come back to it, it is whole.
+
 ## A lesson, step by step
 
 The pictures below are from one real lesson, given by a real model to someone who had never
@@ -295,8 +306,12 @@ copy. Restart VS Code afterwards.
 Brain brings no model of its own. Point it at a service you have a key for, or at one that
 runs on your own computer or network.
 
-1. Click **Brain** in the activity bar on the left. If VS Code asks whether you trust the
-   folder, say that you do; otherwise it keeps Brain switched off.
+1. Open **Brain**. It sits in the **Secondary Side Bar**, on the right of the window beside
+   your code, so that opening the Explorer for a new file does not hide it. If you do not
+   see it, choose **View → Appearance → Secondary Side Bar**, or the tab named **Brain**
+   at the top of that bar. It can be dragged anywhere else you like, and it comes back
+   whole whenever you return to it. If VS Code asks whether you trust the folder, say that
+   you do; otherwise it keeps Brain switched off.
 2. Choose **Choose the model** (the gear at the top of the panel).
 3. Pick the service. The menu knows the addresses of Z.ai, DeepSeek, OpenAI, OpenRouter and
    Ollama; for anything else, choose **Another service that speaks the same format** and

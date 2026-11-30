@@ -3,6 +3,31 @@
 Changes are noted here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and version numbers follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] - 2026-11-30
+
+The panel no longer goes blank when you come back to it, and it opens beside your code.
+
+### Fixed
+
+- **The conversation is there whenever you come back to the panel.** The first step of many
+  projects asks you to open the Explorer to make a file. Doing that hid Brain, and coming
+  back showed an empty panel: VS Code loads a fresh page each time a view is shown again
+  without telling the extension, and Brain was only sending the conversation when VS Code
+  asked for the page. The conversation was never lost, only not drawn. Now the page says
+  when it is ready, and is told everything again: the goal, every message, the steps of the
+  project, and the buttons as they were.
+- The check in real VS Code now does what a learner does on that step (open the Explorer,
+  come back), and was run against the old code to see it fail first.
+
+### Changed
+
+- **Brain opens in the Secondary Side Bar, on the right of the window**, beside your code:
+  the Explorer on the left, your file in the middle, the instructor on the right, all
+  visible at once. Before, it was one of the Activity Bar's views on the left, and only one
+  of those can be shown at a time. It can still be dragged or moved wherever you like
+  (right-click its tab, then **Move To**), and it comes back whole from anywhere.
+- A photograph that the check could not take is said at the time, with the reason.
+
 ## [0.6.0] - 2026-11-29
 
 A long project in any language: the instructor keeps the goal and what you asked for from

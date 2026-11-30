@@ -338,9 +338,8 @@ export async function run(): Promise<void> {
   say('STARTED');
   const folder = vscode.workspace.workspaceFolders?.[0].uri;
   try {
-    // Out of the way: VS Code's own chat pane on the right and the window frame. Its
-    // first-run sign-in box is closed by whoever takes the pictures, once it is on top.
-    await Promise.resolve(vscode.commands.executeCommand('workbench.action.closeAuxiliaryBar')).catch(() => undefined);
+    // Out of the way: the window frame. The panel lives in the Secondary Side Bar, on the right, and is shown below.
+    // The window's first-run sign-in box is closed by whoever takes the pictures, once it is on top.
     await Promise.resolve(vscode.commands.executeCommand('workbench.action.toggleFullScreen')).catch(() => undefined);
     await pause(1500);
     if (!folder) {
