@@ -27,6 +27,8 @@ The panel no longer goes blank when you come back to it, and it opens beside you
   of those can be shown at a time. It can still be dragged or moved wherever you like
   (right-click its tab, then **Move To**), and it comes back whole from anywhere.
 - A photograph that the check could not take is said at the time, with the reason.
+- The browser is given forty seconds to photograph a page, instead of twenty: on a slow or
+  busy computer the first one took longer than that, and the instructor went without it.
 
 ## [0.6.0] - 2026-11-29
 

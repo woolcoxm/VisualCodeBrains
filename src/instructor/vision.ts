@@ -27,7 +27,8 @@ export const PAGE_HEIGHT = 700;
 /** How long the page is given before its picture is taken, in the page's own time. A game moves this far, and no further. */
 export const SETTLE_MS = 1500;
 /** The browser is given this long to open the page and take the picture. */
-const CAPTURE_TIMEOUT_MS = 20_000;
+/** How long the browser is given to open a page and take its picture of it. A browser starting cold on a slow or busy computer takes a while. */
+const CAPTURE_TIMEOUT_MS = 40_000;
 /** The first bytes of every PNG file. */
 const PNG_SIGNATURE = '89504e470d0a1a0a';
 
